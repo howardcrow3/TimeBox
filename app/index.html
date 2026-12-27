@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TimeBox</title>
+<meta name="claude:search" content="A personal to-do app that gathers what needs you from Claude sessions, Claude projects and email into one list. Open a task to read its whole history, type a reply, pick an option or send a drafted email, and Claude carries out the next step. Two panes, list and task, on a pale pink ground. Similar to an inbox, Todoist or Things.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f6e9e4);--mute:light-dark(#6b5650,#b8a29a);--line:light-dark(#e9c3b8,#43332c);--panel:light-dark(#fff6f3,#281e1a);--teal:light-dark(#0d7680,#5cc3cc);--onteal:light-dark(#fff,#0d1c1e);--claret:light-dark(#990f3d,#ff7fa3);--sel:light-dark(#ffd0c4,#3a2a23)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Libre Franklin",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+[hidden]{display:none!important}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}
+h1{font-size:32px;line-height:1.05;font-weight:800;margin:0;letter-spacing:-.02em}
+#sum{margin:0;flex:1 1 220px}
+#sync{color:var(--mute);font-size:14px;display:block}
+.btn{min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--line);background:var(--panel);font-weight:600}
+.btn.pri{background:var(--teal);border-color:var(--teal);color:var(--onteal)}
+.btn:disabled{opacity:.55;cursor:default}
+main{display:grid;grid-template-columns:minmax(320px,2fr) minmax(0,3fr);min-height:0}
+#left{overflow-y:auto;border-inline-end:1px solid var(--line);padding:14px 0 40px}
+#right{overflow-y:auto;background:var(--panel)}
+#tools{padding:0 20px;display:grid;gap:10px}
+.tabs{display:flex;gap:18px;overflow-x:auto}
+.tabs button{border:0;background:none;padding:0;min-height:44px;font-weight:600;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
+.tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--claret)}
+input,textarea{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-size:16px}
+#src{display:flex;flex-wrap:wrap;gap:6px}
+#src button{min-height:36px;border-radius:18px;border:1px solid var(--line);background:none;padding:0 12px;font-size:14px;font-weight:500}
+#src button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+h2.grp{font-size:18px;font-weight:800;margin:24px 20px 6px}
+.row{display:block;width:100%;text-align:start;border:0;border-top:1px solid var(--line);background:none;padding:12px 20px}
+.row:hover,.row[aria-current=true]{background:var(--sel)}
+.row b{display:block;font-weight:600;line-height:1.3}
+.row .ask{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;color:var(--mute);margin-top:2px}
+.row .meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px;color:var(--mute);margin-top:4px}
+.late{color:var(--claret)!important;font-weight:600}
+.busy{color:var(--teal)!important;font-weight:600}
+.empty{padding:32px 20px;color:var(--mute)}
+.task{max-width:760px;padding:24px 28px 60px;margin:0}
+.task h2{font-size:clamp(24px,3vw,32px);line-height:1.12;font-weight:800;margin:0 0 6px;overflow-wrap:anywhere}
+.task .meta{color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:2px 14px;margin:0 0 16px}
+.task h3{font-size:18px;font-weight:800;margin:28px 0 8px}
+a{color:var(--teal)}
+.ask-box{font-size:18px;line-height:1.45;margin:0 0 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.acts .sp{flex:1}
+textarea{resize:vertical;min-height:88px;display:block;background:var(--bg)}
+.draft{background:var(--bg);padding:14px;border-radius:8px;margin:0 0 18px}
+.draft p{margin:0 0 8px;font-size:14px}
+.draft textarea{min-height:170px;background:var(--panel)}
+.state{background:var(--teal);color:var(--onteal);border-radius:6px;padding:10px 14px;margin:0 0 16px}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{border-top:1px solid var(--line);padding:12px 0}
+.hist .who{font-weight:600}
+.hist .who span{font-weight:400;color:var(--mute);font-size:14px;margin-inline-start:8px}
+.hist .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px}
+.hist .you .who{color:var(--claret)}.hist .claude .who{color:var(--teal)}
+.link{border:0;background:none;color:var(--teal);padding:4px 0;min-height:36px;font-weight:600;text-decoration:underline}
+.note{font-size:14px;color:var(--mute);margin:8px 0 0}
+#back{display:none}
+dialog{border:0;border-radius:10px;background:var(--panel);color:var(--ink);width:min(640px,94vw);max-height:90vh;padding:24px}
+dialog::backdrop{background:#0008}
+dialog h2{margin:0 0 8px;font-size:24px;font-weight:800;line-height:1.15}
+dialog textarea{height:220px;font-size:14px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:6px;padding:8px 16px;display:flex;gap:14px;align-items:center;max-width:92vw;z-index:9}
+#toast button{border:0;background:none;font-weight:600;text-decoration:underline;min-height:36px;color:inherit}
+@media(max-width:699px){main{grid-template-columns:minmax(0,1fr)}#left{border:0}#right{display:none}body.open #left,body.open header .btn{display:none}body.open #right{display:block}#back{display:inline-block;margin:0 0 12px}.task{padding:16px 16px 60px}header{padding:12px 16px}#tools{padding:0 16px}.row{padding:12px 16px}h2.grp{margin-inline:16px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>TimeBox</h1>
+  <p id="sum"><span id="count">Loading your list…</span><span id="sync"></span></p>
+  <button class="btn" id="conn">Connect a project</button>
+  <button class="btn" id="refresh">Check for new items</button>
+</header>
+<main>
+  <section id="left" aria-label="Tasks">
+    <div id="tools">
+      <form id="add"><input id="new-task" placeholder="Add a task, or something for Claude to do" aria-label="New task" autocomplete="off">
+        <div class="acts" id="addacts" hidden><button class="btn" type="submit">Add to my list</button><button class="btn pri" type="button" id="give">Give to Claude</button></div></form>
+      <div class="tabs" id="tabs" role="group" aria-label="Show"></div>
+      <input id="find" type="search" placeholder="Search tasks" aria-label="Search tasks">
+      <div id="src" role="group" aria-label="Where it came from"></div>
+    </div>
+    <div id="list"></div>
+  </section>
+  <section id="right" aria-label="Task"></section>
+</main>
+<dialog id="dlg" aria-labelledby="dlg-t">
+  <h2 id="dlg-t">Connect a Claude project</h2>
+  <p>Each project keeps its threads to itself, so each one has to be connected once. Paste this into the project's chat. That project then sends TimeBox whatever is waiting on you, and your replies here go back to it.</p>
+  <p id="linked" class="note"></p>
+  <textarea id="conn-text" readonly aria-label="Message to paste"></textarea>
+  <div class="acts"><button class="btn pri" id="copy">Copy message</button><button class="btn" id="close">Close</button></div>
+</dialog>
+<div id="toast" role="status" hidden><span></span><button hidden>Undo</button></div>
+<script type="text/plain" id="connect-src">@@CONNECT@@</script>
+<script>
+{
+const $=s=>document.querySelector(s), H=36e5, D=24*H, now=()=>Date.now();
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const https=u=>/^https:\/\//.test(u||'')?u:'';
+const SRC={email:'Email',claude:'Claude',project:'Projects',manual:'Added by you'};
+const TABS=[['you','For you'],['claude','With Claude'],['later','Snoozed'],['done','Done']];
+let db=null,mcp=null,items=[],projects=[],conf={},syncInfo={},logs=[],unlog=null,loaded=false;
+let S={tab:'you',src:'',sel:'',typed:{},mail:{}};
+const mail=new Map();
+
+/* ---------- helpers ---------- */
+const bucket=i=>i.state==='done'?'done':(i.snoozeUntil||0)>now()?'later':i.state==='working'?'claude':'you';
+const group=i=>{const d=i.due?i.due-now():1/0;return d<D||i.priority===1?0:d<7*D||i.priority===2?1:2};
+const when=t=>{if(!t)return'';const d=new Date(t),n=new Date(),same=d.toDateString()===n.toDateString();return same?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString([],{month:'short',day:'numeric',...(d.getFullYear()!==n.getFullYear()&&{year:'numeric'})})};
+const full=t=>new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const dueTxt=i=>{if(!i.due)return'';const d=i.due-now();return d<0?'Was due '+full(i.due):d<2*D?'Due '+new Date(i.due).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'Due '+when(i.due)};
+const origin=i=>i.source==='project'?(i.project||'Project'):i.source==='email'?(i.from||'Email'):SRC[i.source]||'Task';
+const rid=()=>now().toString(36)+Math.random().toString(36).slice(2,7);
+let tT;const toast=(t,undo)=>{const e=$('#toast'),b=e.querySelector('button');e.querySelector('span').textContent=t;b.hidden=!undo;b.onclick=()=>{e.hidden=true;undo&&undo()};e.hidden=false;clearTimeout(tT);tT=setTimeout(()=>e.hidden=true,undo?7000:4000)};
+const fail=e=>toast('That did not save: '+(e?.message||e?.code||'unknown error'));
+const cleanMail=s=>{s=String(s||'').replace(/[\u034f\u200b-\u200f\u00ad\ufeff\u2007]/g,'').replace(/\]\(\s*https?:[^)]*\)/g,']').replace(/<https?:[^>]*>/g,'').replace(/https?:\/\/\S{70,}/g,'[link]').replace(/\[\s*\]/g,'').replace(/\[\s*([^\]]*?)\s*\]/g,'$1').replace(/^[\s|]+$/gm,'').replace(/^\s*\|\s*|\s*\|\s*$/gm,'').replace(/^#+\s*/gm,'').replace(/[ \t]+/g,' ');
+  const q=s.search(/\nOn .{6,120}wrote:|\n>|\nEmail Reference ID/);if(q>0)s=s.slice(0,q);return s.replace(/\n\s*\n\s*(\n\s*)+/g,'\n\n').trim()};
+
+/* ---------- list ---------- */
+function drawList(){
+  const cnt=k=>items.filter(i=>bucket(i)===k).length;
+  $('#tabs').innerHTML=TABS.map(([k,t])=>`<button data-tab="${k}" aria-pressed="${S.tab===k}">${t}${k!=='done'?' '+cnt(k):''}</button>`).join('');
+  $('#src').innerHTML=['',...Object.keys(SRC)].map(k=>`<button data-src="${k}" aria-pressed="${S.src===k}">${k?SRC[k]:'All'}</button>`).join('');
+  const mine=items.filter(i=>bucket(i)==='you'),soon=mine.filter(i=>i.due&&i.due-now()<D).length,n=mine.length;
+  if(loaded)$('#count').textContent=n?`${n} ${n===1?'thing needs':'things need'} you${soon?`, ${soon} due within a day`:''}`:'Nothing needs you right now';
+  $('#sync').textContent=syncInfo.at?`Last checked ${full(syncInfo.at)}`+(syncInfo.note?`. ${syncInfo.note}`:''):'';
+  if(!loaded)return;
+  const q=$('#find').value.trim().toLowerCase();
+  const L=items.filter(i=>(q?true:bucket(i)===S.tab)&&(!S.src||i.source===S.src)&&(!q||[i.title,i.ask,i.from,i.project].join(' ').toLowerCase().includes(q)));
+  const row=i=>`<button class="row" data-id="${esc(i.id)}" aria-current="${i.id===S.sel}"><b>${esc(i.title)}</b><span class="ask">${esc(i.ask)}</span><span class="meta"><span>${esc(origin(i))}</span>${i.due&&i.state!=='done'?`<span class="${i.due-now()<D?'late':''}">${dueTxt(i)}</span>`:''}${i.state==='working'?'<span class="busy">Claude is on it</span>':''}${i.draft&&i.state!=='done'?'<span class="busy">Reply drafted</span>':''}</span></button>`;
+  let h='';
+  if(!L.length)h=`<p class="empty">${q?'No task matches that search.':{you:'Nothing here. Claude adds items when something needs you.',claude:'Claude is not working on anything from this list.',later:'Nothing snoozed.',done:'Nothing finished yet.'}[S.tab]}</p>`;
+  else if(S.tab==='you'&&!q)['Do first','This week','When you have time'].forEach((t,g)=>{const a=L.filter(i=>group(i)===g).sort((a,b)=>(a.due||1/0)-(b.due||1/0)||(b.activityAt||0)-(a.activityAt||0)||0);if(a.length)h+=`<h2 class="grp">${t}</h2>`+a.map(row).join('')});
+  else h='<div style="height:14px"></div>'+L.sort((a,b)=>(b.doneAt||b.activityAt||0)-(a.doneAt||a.activityAt||0)).slice(0,150).map(row).join('');
+  $('#list').innerHTML=h;
+}
+
+/* ---------- task ---------- */
+const cur=()=>items.find(i=>i.id===S.sel);
+function history(i){
+  const live=mail.get(i.gmailThreadId)?.msgs||[],ids=new Set(live.map(m=>m.msgId));
+  return [...live,...logs.filter(l=>!l.msgId||!ids.has(l.msgId))].sort((a,b)=>(b.at||0)-(a.at||0));
+}
+function drawTask(){
+  const r=$('#right'),i=cur();
+  document.body.classList.toggle('open',!!i);
+  if(!i){r.innerHTML=loaded&&items.length?'<p class="empty">Pick a task to see its history and reply.</p>':'';return}
+  const a=document.activeElement,keep=a&&r.contains(a)&&a.id?{id:a.id,s:a.selectionStart,e:a.selectionEnd}:null,top=r.dataset.id===i.id?r.scrollTop:0,open=new Set([...r.querySelectorAll('[data-more][aria-expanded=true]')].map(b=>b.dataset.more));
+  const done=i.state==='done',u=https(i.url),m=mail.get(i.gmailThreadId),d=i.draft,H=history(i);
+  const canMail=d&&d.via!=='copy'&&d.messageId;
+  r.innerHTML=`<article class="task"><button class="link" id="back">Back to the list</button>
+  <h2>${esc(i.title)}</h2>
+  <p class="meta"><span>${esc(origin(i))}</span>${i.due?`<span class="${i.due-now()<D&&!done?'late':''}">${dueTxt(i)}</span>`:''}${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${i.source==='email'?'Open in Gmail':i.source==='manual'?'Open link':'Open in Claude'}</a>`:''}${https(i.actionUrl)?`<a href="${esc(i.actionUrl)}" target="_blank" rel="noopener">${esc(i.actionLabel||'Open site')}</a>`:''}</p>
+  ${done?'<p class="state">Done</p>':i.state==='working'?`<p class="state">Claude has your reply${i.pendingAt?' from '+full(i.pendingAt):''} and is working on the next step.${i.queued?' It is queued for the next check.':''}</p>`:''}
+  <p class="ask-box">${esc(i.ask)}</p>
+  ${d&&!done?`<div class="draft"><p><b>Drafted reply</b>${d.to?' to '+esc(d.to):''}</p><textarea id="draft-body" aria-label="Drafted reply">${esc(S.mail[i.id]??d.body)}</textarea><div class="acts">${canMail?'<button class="btn pri" id="send-mail">Send email</button>':'<button class="btn pri" id="copy-draft">Copy reply</button>'}<span class="note">${canMail?'Nothing is sent until you press this.':esc(d.note||'This one has to be sent on the site itself.')}</span></div></div>`:''}
+  ${!done&&i.options?.length?`<div class="opts">${i.options.map((o,n)=>`<button class="btn" data-opt="${n}">${esc(o)}</button>`).join('')}</div>`:''}
+  <textarea id="reply" placeholder="${i.source==='email'?'Tell Claude what to do with this, or how to answer':'Reply to Claude'}" aria-label="Reply to Claude">${esc(S.typed[i.id]||'')}</textarea>
+  <div class="acts"><button class="btn pri" id="send">Send to Claude</button><span class="sp"></span>${done?'<button class="btn" id="reopen">Reopen</button>':`<button class="btn" id="done">Mark done</button>${bucket(i)==='later'?'<button class="btn" id="wake">Bring back now</button>':'<button class="btn" data-snooze="1">Snooze to tomorrow</button><button class="btn" data-snooze="7">Snooze a week</button>'}`}</div>
+  <h3>History</h3>
+  ${m?.loading?'<p class="note">Loading the email conversation…</p>':m?.err?`<p class="note">${esc(m.err)}</p>`:''}
+  <ol class="hist">${H.map(l=>{const t=l.text||'',k=l.key||l.id||l.msgId,long=t.length>700,o=open.has(k);return`<li class="${l.who==='you'?'you':l.who==='claude'?'claude':''}"><div class="who">${esc(l.name||(l.who==='you'?'You':l.who==='claude'?'Claude':'Someone'))}<span>${l.at?full(l.at):''}</span></div><div class="txt">${esc(long&&!o?t.slice(0,600)+'…':t)}</div>${long?`<button class="link" data-more="${esc(k)}" aria-expanded="${o}">${o?'Show less':'Show all'}</button>`:''}</li>`}).join('')||'<li>No history yet.</li>'}</ol></article>`;
+  r.dataset.id=i.id;r.scrollTop=top;
+  if(keep){const e=document.getElementById(keep.id);if(e){e.focus({preventScroll:true});try{e.setSelectionRange(keep.s,keep.e)}catch{}}}
+}
+const draw=()=>{drawList();drawTask()};
+
+function select(id,push=true){
+  S.sel=id;logs=[];unlog&&unlog();unlog=null;
+  if(push)location.hash=id||'list';
+  draw();$('#right').scrollTop=0;
+  const i=cur();if(!i||!db)return;
+  unlog=db.collection('items/'+id+'/log').onSnapshot(s=>{if(S.sel!==id)return;logs=s.docs.map(d=>({...d.data(),id:d.id}));drawTask()},fail);
+  loadMail(i);
+}
+async function loadMail(i){
+  const t=i.gmailThreadId;if(!t||!mcp||(mail.get(t)&&!mail.get(t).err))return;
+  mail.set(t,{loading:true});drawTask();
+  try{
+    const r=await mcp.callTool('Gmail','get_thread',{threadId:t}),p=typeof r.payload==='string'?JSON.parse(r.payload):r.payload;
+    mail.set(t,{msgs:(p.messages||[]).map(m=>{const me=(m.labelIds||[]).includes('SENT'),n=(m.addressDisplayNames||[]).find(a=>a.emailAddress===m.sender)?.displayName;return{key:m.id,msgId:m.id,at:+m.internalDate||Date.parse(m.date),who:me?'you':'other',name:me?'You':n||m.sender,text:cleanMail(m.plaintextBody||m.snippet)}})});
+  }catch(e){mail.set(t,{err:'Showing Claude\'s saved copy, because the live email could not be loaded'+(e?.code?` (${e.code})`:'')+'.'})}
+  drawTask();
+}
+
+/* ---------- actions ---------- */
+async function patch(id,data){await db.doc('items/'+id).update(data)}
+const addLog=(id,e)=>db.doc('items/'+id+'/log/'+rid()).set({at:now(),...e});
+const triggerFor=i=>i?.projectId&&projects.find(p=>p.id===i.projectId)?.triggerId||conf.workerTrigger;
+async function wakeClaude(trigger){
+  if(!mcp||!trigger)return false;
+  try{await mcp.callTool('Claude Code Remote','fire_trigger',{trigger_id:trigger});return true}catch(e){console.warn('fire_trigger',e?.code,e?.message);return false}
+}
+async function reply(i,text){
+  if(!text.trim()||!db)return;
+  const t=now();
+  try{
+    await addLog(i.id,{who:'you',name:'You',kind:'reply',text});
+    await patch(i.id,{state:'working',pending:true,pendingAt:t,claimedAt:0,lastReply:text,queued:false,snoozeUntil:0,activityAt:t});
+  }catch(e){return fail(e)}
+  delete S.typed[i.id];
+  const ok=await wakeClaude(triggerFor(i));
+  if(!ok)patch(i.id,{queued:true}).catch(()=>{});
+  drawTask();toast(ok?'Sent. Claude is taking the next step.':'Saved. Claude picks this up at its next check.');
+}
+async function setDone(i){
+  const was={state:i.state==='done'?'open':i.state||'open',doneAt:0};
+  try{await patch(i.id,{state:'done',doneAt:now(),pending:false})}catch(e){return fail(e)}
+  toast('Marked done',()=>patch(i.id,was).catch(fail));
+  if(S.sel===i.id&&innerWidth<700)select('');
+}
+async function sendMail(i,b){
+  const d=i.draft,body=$('#draft-body').value.trim();if(!body)return;
+  if(!mcp)return toast('Gmail is not available in this view. Open TimeBox on claude.ai.');
+  b.disabled=true;b.textContent='Sending…';
+  try{await mcp.callTool('Gmail','reply',{messageId:d.messageId,body,...(/@/.test(d.to||'')&&{to:[d.to]})})}
+  catch(e){b.disabled=false;b.textContent='Send email';return toast('The email may not have been sent: '+(e?.message||e?.code)+'. Check Gmail before trying again.')}
+  try{await addLog(i.id,{who:'you',name:'You',kind:'email',text:'Sent to '+(d.to||'the sender')+':\n\n'+body});await patch(i.id,{state:'done',doneAt:now(),pending:false,draft:null})}catch(e){fail(e)}
+  delete S.mail[i.id];mail.delete(i.gmailThreadId);toast('Email sent, and the task is done');
+}
+async function create(give){
+  const f=$('#new-task'),title=f.value.trim();if(!title||!db)return;
+  const id='own-'+rid(),t=now(),it={title,ask:give?'You asked Claude to do this.':'Added by you.',source:'manual',state:'open',priority:2,createdAt:t,activityAt:t};
+  try{await db.doc('items/'+id).set(it)}catch(e){return fail(e)}
+  f.value='';$('#addacts').hidden=true;
+  if(give)reply({id,...it},title);else toast('Added');
+}
+
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;const i=cur(),x=b.dataset;
+  if(x.tab){S.tab=x.tab;$('#find').value='';drawList()}
+  else if('src'in x){S.src=x.src;drawList()}
+  else if(x.id)select(x.id);
+  else if(x.more!=null){b.setAttribute('aria-expanded',b.getAttribute('aria-expanded')!=='true');drawTask()}
+  else if(b.id==='refresh'){b.disabled=true;const all=[conf.workerTrigger,...new Set(projects.map(p=>p.triggerId))].filter(Boolean),r=await Promise.all(all.map(t=>wakeClaude(t)));toast(r.some(Boolean)?'Claude is checking. New items appear here in a few minutes.':'Could not start a check from this view. The regular checks still run.');setTimeout(()=>b.disabled=false,60000)}
+  else if(b.id==='conn'){$('#linked').textContent=projects.length?'Connected so far: '+projects.map(p=>p.name).join(', '):'No other project is connected yet.';$('#conn-text').value=$('#connect-src').textContent.trim();$('#dlg').showModal()}
+  else if(b.id==='close')$('#dlg').close();
+  else if(b.id==='copy')navigator.clipboard.writeText($('#conn-text').value).then(()=>toast('Copied'),()=>{$('#conn-text').select();toast('Press Ctrl or Cmd C to copy')});
+  else if(b.id==='give')create(true);
+  else if(!i||!db)return;
+  else if(b.id==='back')select('');
+  else if(b.id==='send'){const t=$('#reply').value;if(t.trim()){b.disabled=true;await reply(i,t);b.disabled=false}else $('#reply').focus()}
+  else if(x.opt!=null){const extra=(S.typed[i.id]||'').trim();b.disabled=true;reply(i,i.options[+x.opt]+(extra?'\n'+extra:''))}
+  else if(b.id==='done')setDone(i);
+  else if(b.id==='reopen')patch(i.id,{state:'open',doneAt:0}).catch(fail);
+  else if(b.id==='wake')patch(i.id,{snoozeUntil:0}).catch(fail);
+  else if(x.snooze){const d=new Date();d.setDate(d.getDate()+(+x.snooze));d.setHours(8,0,0,0);patch(i.id,{snoozeUntil:+d}).then(()=>toast('Back '+full(+d),()=>patch(i.id,{snoozeUntil:0}).catch(fail)),fail)}
+  else if(b.id==='send-mail')sendMail(i,b);
+  else if(b.id==='copy-draft')navigator.clipboard.writeText($('#draft-body').value).then(()=>toast('Copied. Paste it on the site, then mark this done.'),()=>{$('#draft-body').select()});
+});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='reply')S.typed[S.sel]=t.value;else if(t.id==='draft-body')S.mail[S.sel]=t.value;else if(t.id==='find')drawList();else if(t.id==='new-task')$('#addacts').hidden=!t.value.trim();self.claude?.hot?.snapshot?.(()=>S)});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.id==='reply')$('#send').click()});
+$('#add').addEventListener('submit',e=>{e.preventDefault();create(false)});
+addEventListener('hashchange',()=>{const h=location.hash.slice(1),id=h==='list'?'':h;if(id!==S.sel)select(id,false)});
+
+/* ---------- start ---------- */
+async function start(d){
+  Object.assign(S,d||{});S.sel=location.hash.slice(1).replace(/^list$/,'')||S.sel||'';draw();
+  const slow=setTimeout(()=>{if(!loaded)$('#list').innerHTML='<p class="empty">Still connecting. If this stays, open TimeBox on claude.ai while signed in.</p>'},10000);
+  const use=n=>Promise.resolve(self.claude?.use?.(n)).catch(()=>null);
+  use('mcp').then(m=>{mcp=m;const i=cur();if(m&&i)loadMail(i)});
+  db=await use('db');
+  if(!db){clearTimeout(slow);$('#count').textContent='Your list is not available in this view.';$('#list').innerHTML='<p class="empty">Open TimeBox on claude.ai while signed in.</p>';return}
+  db.collection('items').onSnapshot(s=>{clearTimeout(slow);const first=!loaded;loaded=true;items=s.docs.map(x=>({...x.data(),id:x.id}));
+    if(first){if(!cur()&&innerWidth>=700)S.sel=items.filter(i=>bucket(i)==='you').sort((a,b)=>group(a)-group(b)||(a.due||1/0)-(b.due||1/0))[0]?.id||'';select(cur()?S.sel:'',false)}else draw()},
+    e=>{clearTimeout(slow);$('#list').innerHTML='<p class="empty">Could not load your list: '+esc(e?.message||e?.code)+'</p>'});
+  db.collection('projects').onSnapshot(s=>{projects=s.docs.map(x=>({...x.data(),id:x.id}))},()=>{});
+  db.collection('config').onSnapshot(s=>{for(const x of s.docs){if(x.id==='main')conf=x.data();if(x.id==='sync')syncInfo=x.data()}drawList()},()=>{});
+  setInterval(drawList,60000);
+}
+const hot=self.claude?.hot;hot?.ready?hot.ready(start):start(hot?.data);
+}
+</script>
+</body>
+</html>
