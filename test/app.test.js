@@ -61,6 +61,9 @@ const seed = {
   // keys, sources, search
   await p.click('.nav[data-view="from:gmail"]'); assert.equal(await p.locator('.row').count(), 2); await p.click('#title'); await p.keyboard.press('j'); assert(await p.locator('.row[aria-current=true]').count());
   await p.click('#find-b'); await p.fill('#find', 'camera'); assert.equal(await p.locator('.row').count(), 1); await p.keyboard.press('Escape');
+  // work an AI started by itself shows what it is doing, not a reply that was never sent
+  await p.evaluate(() => claude.use('db').then(d => d.doc('items/w').set({ title: 'Render', ask: 'Rendering the video.', kind: 'ai', service: 'claude', state: 'working', activityAt: 1 })));
+  await p.click('.nav[data-view=working]'); await p.click('.row[data-id=w]'); assert.match(await p.textContent('.state'), /^Rendering the video\.$/);
   // phone
   await p.setViewportSize({ width: 375, height: 760 }); await p.click('#back'); if (shots) await p.screenshot({ path: shots + '/phone-you.png' }); await p.click('#tabs [data-view=later]'); if (shots) await p.screenshot({ path: shots + '/phone-list.png' });
   await p.click('.row'); assert(await p.isVisible('#back')); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 375);
