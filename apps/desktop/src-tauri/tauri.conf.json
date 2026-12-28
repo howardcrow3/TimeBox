@@ -9,7 +9,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "TimeBox", "width": 1240, "height": 800, "minWidth": 380, "minHeight": 560 }],
+    "windows": [{ "create": false, "label": "main", "title": "TimeBox", "width": 1240, "height": 800, "minWidth": 380, "minHeight": 560 }],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": {
