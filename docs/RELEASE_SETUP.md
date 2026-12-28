@@ -61,13 +61,7 @@ Microsoft now calls this service Artifact Signing. It was Trusted Signing when C
 | `AZURE_TENANT_ID` | On the same page, **Directory (tenant) ID** |
 | `AZURE_CLIENT_SECRET` | In the same app registration: Certificates & secrets, **New client secret**, described as "TimeBox". Copy the **Value**, not the Secret ID, right away, because it is shown only once. CeeVee's secret keeps working |
 
-Then open the [**Variables** tab](https://github.com/howardcrow3/TimeBox/settings/variables/actions) and add these three with **New repository variable**. They are not secret:
-
-| Variable | Value |
-|---|---|
-| `AZURE_SIGNING_ENDPOINT` | `https://eus.codesigning.azure.net` |
-| `AZURE_SIGNING_ACCOUNT` | `HighTurtle` |
-| `AZURE_SIGNING_PROFILE` | `TurtlePersonal` |
+The signing account's address and names (`HighTurtle`, `TurtlePersonal`) are already in the build.
 
 Windows may still show a SmartScreen warning on the first downloads of a signed installer. Microsoft removes it as downloads add up. Signing makes the installer show your name as the publisher.
 
