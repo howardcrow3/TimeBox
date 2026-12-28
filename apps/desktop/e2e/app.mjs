@@ -78,7 +78,7 @@ async function shot(name) {
 async function add(title) {
   await click('Add a task');
   await type('New task', `${title}\n`);
-  await sees('#list', title);
+  await sees('.row.on', title);
 }
 const step = async (name, f) => { await f(); console.log('ok  ', name); };
 
