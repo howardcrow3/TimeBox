@@ -26,13 +26,16 @@ pub struct Finding {
 
 #[derive(serde::Deserialize)]
 struct Found {
+    kind: String,
     task: String,
-    needs_me: bool,
     due: String,
 }
 
-/// The task comes first, so the model has said what it is before deciding whether there is one.
-const FOUND: &str = r#"root ::= "{\"task\":\"" [^"\\\x00-\x1F]{0,140} "\",\"needs_me\":" ("true" | "false") ",\"due\":\"" date? "\"}"
+/// The model says what an email is, which it does well. Whether that needs the person is decided here,
+/// because asked directly it plays safe and says no.
+const NEEDS_ME: [&str; 3] = ["question", "request", "bill"];
+const FOUND: &str = r#"root ::= "{\"kind\":\"" kind "\",\"task\":\"" [^"\\\x00-\x1F]{0,140} "\",\"due\":\"" date? "\"}"
+kind ::= "question" | "request" | "bill" | "advert" | "newsletter" | "receipt" | "update" | "thanks" | "junk"
 date ::= "20" [0-9] [0-9] "-" [0-1] [0-9] "-" [0-3] [0-9]"#;
 
 /// Whether the newest email leaves something for the person to do. `Err(Answer)` means only this one
@@ -47,6 +50,7 @@ pub fn find(
     };
     let raw = ask(&Request {
         prompt: include_str!("../prompts/find.md")
+            .replace("{{sent}}", &sent.format("%A %Y-%m-%d").to_string())
             .replace("{{days}}", &days(sent))
             .replace("{{email}}", &conversation(subject, letters)),
         grammar: Some(FOUND),
@@ -56,7 +60,7 @@ pub fn find(
     let f: Found = serde_json::from_str(raw.trim())
         .map_err(|_| Error::Answer("the local model's answer could not be read".into()))?;
     let task = f.task.trim();
-    if !f.needs_me || task.is_empty() {
+    if !NEEDS_ME.contains(&f.kind.as_str()) || task.is_empty() {
         return Ok(None);
     }
     Ok(Some(Finding {
@@ -110,8 +114,8 @@ fn days(sent: NaiveDate) -> String {
         .map(|n| {
             let d = sent + Days::new(n);
             let note = match n {
-                0 => " (the day of the newest email)",
-                1 => " (the day after)",
+                0 => " (today)",
+                1 => " (tomorrow)",
                 _ => "",
             };
             format!("{}{note}", d.format("%A %Y-%m-%d"))
@@ -175,7 +179,7 @@ mod tests {
 
     #[test]
     fn an_email_that_asks_for_something_is_a_task_with_its_date() {
-        let f = look(r#"{"task":"Sign the lease","needs_me":true,"due":"2027-01-08"}"#);
+        let f = look(r#"{"kind":"request","task":"Sign the lease","due":"2027-01-08"}"#);
         assert_eq!(
             f.unwrap(),
             Some(Finding {
@@ -183,18 +187,21 @@ mod tests {
                 due: NaiveDate::from_ymd_opt(2027, 1, 8)
             })
         );
-        let none = look(r#"{"task":"Read a newsletter","needs_me":false,"due":""}"#);
+        let none = look(r#"{"kind":"newsletter","task":"Read it","due":""}"#);
         assert_eq!(none.unwrap(), None);
     }
 
     #[test]
     fn impossible_dates_are_dropped_and_bad_answers_are_only_about_that_email() {
         for due in ["2026-01-08", "2029-01-08", "2027-13-39", ""] {
-            let raw = format!(r#"{{"task":"Sign","needs_me":true,"due":"{due}"}}"#);
+            let raw = format!(r#"{{"kind":"request","task":"Sign","due":"{due}"}}"#);
             let f = find(|_| Ok(raw.clone()), "Hi", &[letter(false, "x")]);
             assert_eq!(f.unwrap().unwrap().due, None, "{due}");
         }
-        assert!(matches!(look(r#"{"task":"Si"#), Err(Error::Answer(_))));
+        assert!(matches!(
+            look(r#"{"kind":"request","task":"Si"#),
+            Err(Error::Answer(_))
+        ));
     }
 
     #[test]

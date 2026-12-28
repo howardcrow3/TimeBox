@@ -52,11 +52,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Local {
     /// `data_dir` is the system's own data folder: `~/Library/Application Support` or `%APPDATA%`.
     pub fn new(data_dir: &Path) -> Self {
-        let mut sys = sysinfo::System::new();
-        sys.refresh_memory();
-        // A "16 GB" laptop reports a little less.
-        let ram = (sys.total_memory() as f64 / (1u64 << 30) as f64).round() as u64;
-        Self::with(shared::shared_models_dir(data_dir), pick(ram), LOAD)
+        Self::with(shared::shared_models_dir(data_dir), pick(ram_gb()), LOAD)
     }
 
     fn with(dir: PathBuf, model: Option<Model>, load: Option<Load>) -> Self {
@@ -184,6 +180,18 @@ impl Local {
     fn trouble(&self, e: &Error) {
         *lock(&self.problem) = e.to_string();
     }
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn ram_gb() -> u64 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    // A "16 GB" laptop reports a little less.
+    (sys.total_memory() as f64 / (1u64 << 30) as f64).round() as u64
+}
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn ram_gb() -> u64 {
+    0
 }
 
 /// The largest model this much memory can hold.
