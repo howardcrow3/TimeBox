@@ -1,7 +1,7 @@
 <script lang="ts">
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
-  import { api, type Account, type Entry, type Item, type List } from './lib/api';
+  import { api, type Account, type Ai, type Entry, type Item, type List } from './lib/api';
   import Connections from './lib/Connections.svelte';
   import Icon from './lib/Icon.svelte';
   import Medallion from './lib/Medallion.svelte';
@@ -10,6 +10,8 @@
 
   let items = $state<Item[]>([]);
   let accounts = $state<Account[]>([]);
+  let ai = $state<Ai>();
+  let drafting = $state<Record<string, boolean>>({});
   let lists = $state<List[]>([]);
   let naming = $state(false);
   let listName = $state('');
@@ -58,7 +60,7 @@
   }
 
   async function reload() {
-    [items, lists, accounts] = await Promise.all([api.items(), api.lists(), api.accounts()]);
+    [items, lists, accounts, ai] = await Promise.all([api.items(), api.lists(), api.accounts(), api.aiStatus()]);
     now = Date.now();
     if (selected) history = await api.history(selected);
   }
@@ -138,6 +140,19 @@
   async function snooze(i: Item, until: number | null) {
     if (!(await change(() => api.snooze(i.id, until))) || until == null) return;
     say(`Back ${full(until, now)}`, () => void change(() => api.snooze(i.id, null)));
+  }
+
+  async function draft(id: string) {
+    const wish = typed[id] ?? '';
+    drafting[id] = true;
+    try {
+      await api.draftReply(id, wish);
+      if (typed[id] === wish) typed[id] = '';
+      await reload();
+    } catch (e) {
+      say(`No reply was written: ${e}`);
+    }
+    drafting[id] = false;
   }
 
   async function open(what: 'find' | 'add') {
@@ -238,7 +253,7 @@
   </aside>
 
   {#if view === 'connections'}
-    <Connections {accounts} {now} {change} />
+    <Connections {accounts} {ai} {now} {change} />
   {:else}
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">
@@ -279,7 +294,9 @@
     {#if current}
       {#key current.id}
       <Task
-        item={current} {history} {lists} {now}
+        item={current} {history} {lists} {now} canDraft={!!ai?.on} drafting={!!drafting[current.id]}
+        ondraft={() => draft(current.id)}
+        onsavedraft={(body) => change(() => api.saveDraft(current.id, body))}
         bind:typed={() => typed[selected] ?? '', (v) => (typed[selected] = v)}
         onback={() => select('')}
         onnote={(text) => change(() => api.note(current.id, text))}

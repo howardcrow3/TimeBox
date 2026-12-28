@@ -170,8 +170,10 @@ try {
       await sees('#conns', 'Waiting for Google', true);
       await sees('#conns', 'Sign in with Google');
     } else await sees('#conns', "can't sign in to Google yet");
+    await sees('#conns', 'This build of TimeBox does not include it');
     await click('For you');
     await click('Fix the gate');
+    await sees('#right', 'Draft a reply', true);
   });
   await step('fits a phone-sized window', async () => {
     await call('POST', `${at}/window/rect`, { width: 400, height: 800 });

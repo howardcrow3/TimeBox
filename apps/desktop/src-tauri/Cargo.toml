@@ -12,10 +12,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# The local model's engine. Needs cmake and clang to build.
+llama = ["timebox-ai/llama"]
+
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+timebox-ai = { path = "../../../crates/timebox-ai" }
 timebox-core = { path = "../../../crates/timebox-core" }
 timebox-google = { path = "../../../crates/timebox-google" }
 keyring = { version = "3", features = ["windows-native", "apple-native"] }

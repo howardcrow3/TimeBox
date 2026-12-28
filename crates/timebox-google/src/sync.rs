@@ -1,4 +1,5 @@
-//! Starred conversations become tasks. [`fetch`] only talks to Gmail and [`save`] only to the
+//! Conversations become tasks: starred ones always, others when an AI found something to do in them.
+//! [`fetch`] only talks to Gmail and [`save`] only to the
 //! database, so the database is never held while waiting for the network.
 use std::collections::HashMap;
 
@@ -10,7 +11,12 @@ use crate::{Error, Gmail, Result};
 
 pub const SERVICE: &str = "gmail";
 
-/// How many starred conversations are looked at, newest first.
+pub const STARRED: &str = "is:starred";
+/// What an AI may look through: recent mail that Gmail itself does not sort away.
+pub const RECENT: &str =
+    "in:inbox newer_than:7d -category:promotions -category:social -category:forums";
+
+/// How many conversations are looked at, newest first.
 const MAX: usize = 50;
 /// The longest text kept from one email.
 const LONGEST: usize = 20_000;
@@ -32,10 +38,22 @@ pub struct Conversation {
     pub messages: Vec<Message>,
 }
 
-/// Starred conversations that changed since `seen` (conversation id to mark).
-pub async fn fetch(gmail: &Gmail, seen: &HashMap<String, String>) -> Result<Vec<Conversation>> {
+/// What needs doing in a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub ask: String,
+    /// The end of the day it is due.
+    pub due: Option<i64>,
+}
+
+/// Conversations matching a Gmail search that changed since `seen` (conversation id to mark).
+pub async fn fetch(
+    gmail: &Gmail,
+    query: &str,
+    seen: &HashMap<String, String>,
+) -> Result<Vec<Conversation>> {
     let mut out = vec![];
-    for (id, mark) in gmail.threads("is:starred", MAX).await? {
+    for (id, mark) in gmail.threads(query, MAX).await? {
         if seen.get(&id) == Some(&mark) {
             continue;
         }
@@ -73,19 +91,29 @@ pub async fn fetch(gmail: &Gmail, seen: &HashMap<String, String>) -> Result<Vec<
 }
 
 /// Makes or updates the task for a conversation. A finished task comes back when someone else has
-/// written since.
+/// written since. Without a `need`, what the task already says stays.
 pub fn save(
     store: &Store,
     address: &str,
     c: &Conversation,
+    need: Option<&Need>,
 ) -> std::result::Result<Item, StoreError> {
     let from = c.messages.iter().find(|m| !m.mine).or(c.messages.first());
+    let reference = reference(address, &c.id);
+    let was = store.made_from(SERVICE, &reference)?;
+    let ask = match (need, &was) {
+        (Some(n), _) => &n.ask,
+        (None, Some(i)) => &i.ask,
+        _ => "You starred this email.",
+    };
     let item = store.put(&NewItem {
         kind: Kind::Mail,
         service: SERVICE.into(),
-        reference: reference(address, &c.id),
+        reference: reference.clone(),
         from: from.map(|m| m.name.clone()).unwrap_or_default(),
-        ask: "You starred this email.".into(),
+        ask: ask.into(),
+        due: need.and_then(|n| n.due),
+        all_day: need.is_some_and(|n| n.due.is_some()),
         url: format!(
             "https://mail.google.com/mail/?authuser={}#all/{}",
             encode(address),
@@ -98,7 +126,7 @@ pub fn save(
             &c.subject
         })
     })?;
-    let mut answered = false;
+    let (mut answered, mut stale) = (false, false);
     for m in &c.messages {
         let (who, name) = if m.mine {
             (Who::You, "You")
@@ -111,12 +139,17 @@ pub fn save(
             &m.text
         };
         let new = store.import_entry(&item.id, &m.id, m.at, who, name, text)?;
+        stale |= new;
         answered |= new && !m.mine && item.done_at.is_some_and(|done| m.at > done);
     }
     if item.state == State::Done && answered {
         store.reopen(&item.id)?;
     }
-    store.set_mark(&item.id, &c.mark)?;
+    if stale {
+        // It answered an older email.
+        store.set_draft(&item.id, None)?;
+    }
+    store.set_mark(SERVICE, &reference, &c.mark)?;
     store.item(&item.id)
 }
 
@@ -199,8 +232,8 @@ mod tests {
             mail("m1", 10, false, "Can you confirm?"),
             mail("m2", 20, true, "Yes"),
         ]);
-        save(&s, "me@example.com", &c).unwrap();
-        let i = save(&s, "me@example.com", &c).unwrap();
+        save(&s, "me@example.com", &c, None).unwrap();
+        let i = save(&s, "me@example.com", &c, None).unwrap();
         assert_eq!(s.items().unwrap().len(), 1);
         assert_eq!(
             (i.title.as_str(), i.from.as_str(), i.activity_at),
@@ -224,21 +257,23 @@ mod tests {
     fn a_finished_task_comes_back_only_for_a_new_email_from_someone_else() {
         let s = Store::in_memory().unwrap();
         let old = mail("m1", 10, false, "Hi");
-        let id = save(&s, "a", &conversation(vec![old.clone()])).unwrap().id;
+        let id = save(&s, "a", &conversation(vec![old.clone()]), None)
+            .unwrap()
+            .id;
         s.finish(&id).unwrap();
         let after = s.item(&id).unwrap().done_at.unwrap() + 1;
         let mine = mail("m2", after, true, "Thanks");
         let c = conversation(vec![old.clone(), mine.clone()]);
-        assert_eq!(save(&s, "a", &c).unwrap().state, State::Done);
+        assert_eq!(save(&s, "a", &c, None).unwrap().state, State::Done);
         let c = conversation(vec![old, mine, mail("m3", after, false, "One more thing")]);
-        assert_eq!(save(&s, "a", &c).unwrap().state, State::Open);
+        assert_eq!(save(&s, "a", &c, None).unwrap().state, State::Open);
     }
 
     #[test]
     fn a_star_or_date_the_person_set_is_kept() {
         let s = Store::in_memory().unwrap();
         let c = conversation(vec![mail("m1", 10, false, "Hi")]);
-        let i = save(&s, "a", &c).unwrap();
+        let i = save(&s, "a", &c, None).unwrap();
         s.edit(
             &i.id,
             &timebox_core::Edit {
@@ -251,8 +286,34 @@ mod tests {
             },
         )
         .unwrap();
-        let i = save(&s, "a", &c).unwrap();
+        let i = save(&s, "a", &c, None).unwrap();
         assert_eq!((i.priority, i.due, i.all_day), (1, Some(5), true));
+    }
+
+    #[test]
+    fn what_an_ai_found_is_kept_until_it_finds_something_newer() {
+        let s = Store::in_memory().unwrap();
+        let mut c = conversation(vec![mail("m1", 10, false, "Please sign")]);
+        let need = |ask: &str, due| Need {
+            ask: ask.into(),
+            due,
+        };
+        let i = save(&s, "a", &c, Some(&need("Sign it", Some(99)))).unwrap();
+        assert_eq!(
+            (i.ask.as_str(), i.due, i.all_day),
+            ("Sign it", Some(99), true)
+        );
+        let draft = timebox_core::Draft {
+            service: SERVICE.into(),
+            to: "Dana".into(),
+            body: "Signed.".into(),
+        };
+        s.set_draft(&i.id, Some(&draft)).unwrap();
+        let i = save(&s, "a", &c, None).unwrap();
+        assert_eq!((i.ask.as_str(), i.draft), ("Sign it", Some(draft)));
+        c.messages.push(mail("m2", 20, false, "And pay"));
+        let i = save(&s, "a", &c, Some(&need("Pay it", None))).unwrap();
+        assert_eq!((i.ask.as_str(), i.due, i.draft), ("Pay it", Some(99), None));
     }
 
     #[test]

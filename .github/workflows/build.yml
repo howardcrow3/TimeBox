@@ -51,8 +51,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
       - run: npm ci
-      - run: cargo test -p timebox-core
-      - run: npm run tauri build
+      - name: Find libclang, which building the local model's engine needs
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - run: cargo test -p timebox-core -p timebox-ai
+      - run: npm run tauri build -- --features llama
         env:
           # Signs the Mac app for this computer only, which Apple silicon needs before it runs anything.
           APPLE_SIGNING_IDENTITY: "-"
@@ -61,6 +65,27 @@ jobs:
           TIMEBOX_GOOGLE_CLIENT_SECRET: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_SECRET }}
       - uses: actions/upload-artifact@v4
         with: { name: "TimeBox-${{ matrix.name }}", path: "${{ matrix.files }}", retention-days: 14, if-no-files-found: error }
+
+  # Asks the real model, the one most computers get, about made-up emails.
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { TIMEBOX_THREADS: 4 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        id: model
+        with: { path: model.gguf, key: "model-${{ hashFiles('crates/timebox-ai/catalog.json') }}" }
+      - name: Download it and check it is the right file
+        working-directory: .
+        run: |
+          read -r url sum < <(jq -r 'min_by(.min_ram_gb) | "\(.url) \(.sha256)"' crates/timebox-ai/catalog.json)
+          [ -f model.gguf ] || curl -fsSL --retry 5 -o model.gguf "$url"
+          echo "$sum  model.gguf" | sha256sum -c
+      - run: cargo clippy -p timebox-ai --features llama --all-targets -- -D warnings
+      - run: TIMEBOX_TEST_MODEL="$GITHUB_WORKSPACE/model.gguf" cargo test --release -p timebox-ai --features llama -- --ignored --nocapture
 
   # Proves the same code builds and opens on an iPhone. A build for a real phone needs Apple signing.
   iphone:

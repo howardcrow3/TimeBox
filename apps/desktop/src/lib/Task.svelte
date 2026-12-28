@@ -7,9 +7,10 @@
   import { REPEATS, SERVICES, boxes, bucket, dueFrom, dueText, full, look, morning, origin, soon } from './tasks';
 
   let {
-    item, history, lists, now, typed = $bindable(), onback, onedit, onremove, onstep, oncheck, onunstep, onnote, onfinish, onreopen, onsnooze,
+    item, history, lists, now, canDraft, drafting, ondraft, onsavedraft, typed = $bindable(), onback, onedit, onremove, onstep, oncheck, onunstep, onnote, onfinish, onreopen, onsnooze,
   }: {
     item: Item; history: Entry[]; lists: List[]; now: number; typed: string;
+    canDraft: boolean; drafting: boolean; ondraft: () => void; onsavedraft: (body: string) => Promise<boolean>;
     onback: () => void; onnote: (text: string) => Promise<boolean>; onfinish: () => void; onreopen: () => void;
     onsnooze: (until: number | null) => void; onedit: (edit: Edit) => Promise<boolean>; onremove: () => void;
     onstep: (title: string) => Promise<boolean>; oncheck: (step: string, done: boolean) => void; onunstep: (step: string) => void;
@@ -25,6 +26,8 @@
   let busy = $state(false);
   let step = $state('');
   let removing = $state(false);
+  let copied = $state(false);
+  let reply = $state<HTMLTextAreaElement>();
   let picking = $state(false);
   const [date, time] = $derived(boxes(item));
   const own = $derived(item.kind === 'own');
@@ -37,6 +40,11 @@
     const box = e.currentTarget;
     if (!box.value.trim() || !(await edit({ title: box.value }))) box.value = item.title;
   }
+  async function copy() {
+    await navigator.clipboard.writeText(reply?.value ?? '');
+    copied = true;
+    setTimeout(() => (copied = false), 2000);
+  }
   async function addStep(e: SubmitEvent) {
     e.preventDefault();
     if (step.trim() && (await onstep(step))) step = '';
@@ -45,6 +53,7 @@
   // Open at the newest line, and stay there as lines arrive.
   $effect(() => {
     void history.length;
+    void item.draft;
     void tick().then(() => talk && (talk.scrollTop = talk.scrollHeight));
   });
 
@@ -154,6 +163,17 @@
     {:else if !history.length}
       <p class="note">You added this {full(item.createdAt, now).replace('Today', 'today')}. Notes you write below stay with the task.</p>
     {/if}
+    {#if item.draft && !done}
+      <section class="draft" aria-label="Reply draft">
+        <h3>Reply to {item.draft.to || 'this email'}</h3>
+        <textarea aria-label="Reply draft" bind:this={reply} value={item.draft.body} onchange={(e) => onsavedraft(e.currentTarget.value)}></textarea>
+        <div class="acts">
+          <span class="note">Written on this computer. Check it, then send it from your mail: TimeBox can't send email yet.</span>
+          <button class="btn" onclick={() => onsavedraft('')}>Throw away</button>
+          <button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button>
+        </div>
+      </section>
+    {/if}
     <div class="remove">
       {#if removing}
         <span>Delete this task and its history for good?</span>
@@ -165,6 +185,9 @@
   <div class="reply">
     {#if !done && item.options.length}
       <div class="opts">{#each item.options as o}<button class="btn" disabled={busy} onclick={() => save(o)}>{o}</button>{/each}</div>
+    {/if}
+    {#if canDraft && item.kind === 'mail' && !done}
+      <div class="opts"><button class="btn" disabled={drafting} onclick={ondraft}><Icon name="sparkle" />{drafting ? 'Writing a reply…' : typed.trim() ? 'Draft a reply saying this' : item.draft ? 'Draft another reply' : 'Draft a reply'}</button></div>
     {/if}
     <div class="box">
       <textarea id="reply" rows="1" placeholder="Add a note" aria-label="Note" bind:value={typed} onkeydown={keys}></textarea>

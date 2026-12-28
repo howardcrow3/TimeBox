@@ -4,7 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::{repeat, Account, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who};
+use crate::{
+    repeat, Account, Draft, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -88,6 +90,18 @@ CREATE TABLE accounts (
   UNIQUE (service, address)
 ) STRICT;
 ",
+    // What a connector has already read, kept apart from tasks so that a deleted one stays deleted.
+    "
+CREATE TABLE seen (
+  service TEXT NOT NULL,
+  reference TEXT NOT NULL,
+  mark TEXT NOT NULL,
+  judged TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (service, reference)
+) STRICT;
+INSERT INTO seen (service, reference, mark) SELECT service, reference, mark FROM items WHERE reference <> '';
+ALTER TABLE items DROP COLUMN mark;
+",
 ];
 
 pub struct Store {
@@ -156,7 +170,7 @@ impl Store {
     /// Oldest first.
     pub fn history(&self, id: &str) -> Result<Vec<Entry>> {
         let mut q = self.conn.prepare(
-            "SELECT id, at, who, name, text FROM entries WHERE item_id = ?1 ORDER BY at, rowid",
+            "SELECT id, at, who, name, text, reference <> '' FROM entries WHERE item_id = ?1 ORDER BY at, rowid",
         )?;
         let rows = q.query_map([id], |r| {
             Ok(Entry {
@@ -165,6 +179,7 @@ impl Store {
                 who: parsed(r, 2, Who::parse)?,
                 name: r.get(3)?,
                 text: r.get(4)?,
+                imported: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -172,7 +187,7 @@ impl Store {
 
     /// Adds a task. A connector that gives a service and reference already in the list gets the
     /// existing task brought up to date instead, so checking twice never makes two tasks. What the
-    /// person may have set (star, date, done) is left as it is.
+    /// person may have set (star, date, done) is left as it is, and so is a draft unless there is a new one.
     pub fn put(&self, new: &NewItem) -> Result<Item> {
         let title = new.title.trim();
         if title.is_empty() {
@@ -181,11 +196,12 @@ impl Store {
         let now = now();
         let id: String = self.conn.query_row(
             "INSERT INTO items (id, title, ask, kind, service, reference, project, sender, url, icon, state,
-               priority, due, options, draft, created_at, activity_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', ?11, ?12, ?13, ?14, ?15, ?15)
+               priority, due, all_day, options, draft, created_at, activity_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', ?11, ?12, ?16, ?13, ?14, ?15, ?15)
              ON CONFLICT (service, reference) WHERE reference <> '' DO UPDATE SET
                title = excluded.title, ask = excluded.ask, project = excluded.project, sender = excluded.sender,
-               url = excluded.url, icon = excluded.icon, options = excluded.options, draft = excluded.draft
+               url = excluded.url, icon = excluded.icon, options = excluded.options,
+               draft = COALESCE(excluded.draft, draft)
              RETURNING id",
             params![
                 new_id(),
@@ -203,6 +219,7 @@ impl Store {
                 json(&new.options),
                 new.draft.as_ref().map(json),
                 now,
+                new.all_day,
             ],
             |r| r.get(0),
         )?;
@@ -241,16 +258,34 @@ impl Store {
         Ok(new)
     }
 
-    /// Remembers which version of its source a task was made from.
-    pub fn set_mark(&self, id: &str, mark: &str) -> Result<()> {
-        self.change("UPDATE items SET mark = ?2 WHERE id = ?1", id, mark)
+    /// The task a service made from `reference`, if it is still there.
+    pub fn made_from(&self, service: &str, reference: &str) -> Result<Option<Item>> {
+        let id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM items WHERE service = ?1 AND reference = ?2",
+                [service, reference],
+                |r| r.get(0),
+            )
+            .optional()?;
+        id.map(|id| self.item(&id)).transpose()
     }
 
-    /// The marks of a service's tasks whose reference starts with `prefix`, by the rest of it.
+    /// Remembers which version of something in a service was read. It stays when its task is deleted.
+    pub fn set_mark(&self, service: &str, reference: &str, mark: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO seen (service, reference, mark) VALUES (?1, ?2, ?3)
+             ON CONFLICT DO UPDATE SET mark = excluded.mark",
+            [service, reference, mark],
+        )?;
+        Ok(())
+    }
+
+    /// The marks of what a service read whose reference starts with `prefix`, by the rest of it.
     pub fn marks(&self, service: &str, prefix: &str) -> Result<HashMap<String, String>> {
         let mut q = self
             .conn
-            .prepare("SELECT reference, mark FROM items WHERE service = ?1")?;
+            .prepare("SELECT reference, mark FROM seen WHERE service = ?1")?;
         let rows = q.query_map([service], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
         let mut out = HashMap::new();
         for row in rows {
@@ -260,6 +295,34 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// The newest message an AI has looked at in `reference`. Empty when it has not.
+    pub fn judged(&self, service: &str, reference: &str) -> Result<String> {
+        let found = self
+            .conn
+            .query_row(
+                "SELECT judged FROM seen WHERE service = ?1 AND reference = ?2",
+                [service, reference],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.unwrap_or_default())
+    }
+
+    pub fn set_judged(&self, service: &str, reference: &str, message: &str) -> Result<()> {
+        self.one(self.conn.execute(
+            "UPDATE seen SET judged = ?3 WHERE service = ?1 AND reference = ?2",
+            [service, reference, message],
+        )?)
+    }
+
+    pub fn set_draft(&self, id: &str, draft: Option<&Draft>) -> Result<()> {
+        self.change(
+            "UPDATE items SET draft = ?2 WHERE id = ?1",
+            id,
+            draft.map(json),
+        )
     }
 
     pub fn accounts(&self) -> Result<Vec<Account>> {
@@ -581,7 +644,6 @@ fn item(r: &Row) -> rusqlite::Result<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Draft;
 
     fn mail(reference: &str, title: &str) -> NewItem {
         NewItem {
@@ -767,6 +829,34 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn what_was_read_is_remembered_without_its_task() {
+        let s = Store::in_memory().unwrap();
+        let i = s.put(&mail("a/t1", "Sign")).unwrap();
+        s.set_mark("gmail", "a/t1", "7").unwrap();
+        s.set_judged("gmail", "a/t1", "m1").unwrap();
+        s.set_mark("gmail", "a/t1", "8").unwrap();
+        assert_eq!(s.made_from("gmail", "a/t1").unwrap(), Some(i.clone()));
+        s.delete(&i.id).unwrap();
+        assert_eq!(s.made_from("gmail", "a/t1").unwrap(), None);
+        assert_eq!(s.marks("gmail", "a/").unwrap()["t1"], "8");
+        assert_eq!(s.judged("gmail", "a/t1").unwrap(), "m1");
+        assert_eq!(s.judged("gmail", "a/t2").unwrap(), "");
+    }
+
+    #[test]
+    fn a_draft_stays_until_it_is_cleared() {
+        let s = Store::in_memory().unwrap();
+        let i = s.put(&mail("t1", "Sign")).unwrap();
+        let again = NewItem {
+            draft: None,
+            ..mail("t1", "Sign")
+        };
+        assert!(s.put(&again).unwrap().draft.is_some());
+        s.set_draft(&i.id, None).unwrap();
+        assert!(s.put(&again).unwrap().draft.is_none());
     }
 
     #[test]

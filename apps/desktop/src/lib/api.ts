@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string };
+export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string; imported: boolean };
+export type Ai = { unavailable: string; on: boolean; here: boolean; getting: boolean; gotBytes: number; sizeBytes: number; problem: string };
 export type Repeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
 export type Step = { id: string; title: string; done: boolean };
 export type List = { id: string; name: string };
@@ -53,5 +54,11 @@ export const api = {
   cancelGoogle: () => invoke<void>('cancel_google'),
   disconnect: (id: string) => invoke<void>('disconnect', { id }),
   checkMail: () => invoke<void>('check_mail'),
+  aiStatus: () => invoke<Ai>('ai_status'),
+  aiTurnOn: () => invoke<void>('ai_turn_on'),
+  aiStop: () => invoke<void>('ai_stop'),
+  aiTurnOff: () => invoke<void>('ai_turn_off'),
+  draftReply: (id: string, say: string) => invoke<void>('draft_reply', { id, say }),
+  saveDraft: (id: string, body: string) => invoke<void>('save_draft', { id, body }),
   snooze: (id: string, until: number | null) => invoke<void>('snooze', { id, until }),
 };

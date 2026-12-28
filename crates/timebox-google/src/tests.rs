@@ -363,7 +363,9 @@ async fn only_starred_conversations_that_changed_are_read() {
     ])
     .await;
     let seen = std::collections::HashMap::from([("t2".to_string(), "9".to_string())]);
-    let got = fetch(&Gmail::with_base("T", &base), &seen).await.unwrap();
+    let got = fetch(&Gmail::with_base("T", &base), crate::STARRED, &seen)
+        .await
+        .unwrap();
     assert_eq!(got.len(), 1);
     assert_eq!(
         (got[0].subject.as_str(), got[0].mark.as_str()),

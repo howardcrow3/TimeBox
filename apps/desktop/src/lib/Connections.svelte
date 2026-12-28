@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { type Account, api } from './api';
+  import { type Account, type Ai, api } from './api';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
   import { full } from './tasks';
 
-  let { accounts, now, change }: { accounts: Account[]; now: number; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
+  let { accounts, ai, now, change }: { accounts: Account[]; ai: Ai | undefined; now: number; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
 
   let available = $state<boolean>();
   let waiting = $state(false);
@@ -38,12 +38,21 @@
     await change(() => api.disconnect(id).catch((e) => (error = String(e))));
   }
 
-  const LATER = [
-    { title: 'AI services', list: [
-      { name: 'Turtlebox local model', icon: 'sparkle', hue: 40, text: 'Finds tasks and drafts replies on this computer. Shared with Golden and CeeVee' },
-      { name: 'Claude', icon: 'robot', hue: 24, text: 'Chats and projects add tasks and read your replies' },
-    ] },
-  ];
+  let turning = $state(false);
+  let stopping = $state(false);
+  const size = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+  async function turn(work: () => Promise<void>) {
+    turning = true;
+    // What went wrong is kept with the status, so it is shown from there.
+    await change(() => work().catch(() => {}));
+    turning = stopping = false;
+  }
+  const getting = $derived(!!ai?.getting);
+  $effect(() => {
+    if (!getting && !turning) return;
+    const t = setInterval(() => void change(async () => {}), 1000);
+    return () => clearInterval(t);
+  });
 </script>
 
 <main id="conns" aria-label="Connections">
@@ -96,14 +105,33 @@
         {/if}
         {#if error}<p class="fine late" role="alert">{error}</p>{/if}
       </section>
-      {#each LATER as p}
-        <section class="panel">
-          <h2>{p.title}</h2>
-          {#each p.list as s}
-            <div class="svc"><Medallion icon={s.icon} hue={s.hue} big /><div><b>{s.name}</b>{s.text}</div><span class="chip">Not built yet</span></div>
-          {/each}
-        </section>
-      {/each}
+      <section class="panel">
+        <h2>AI services</h2>
+        {#if ai}
+          <div class="svc">
+            <Medallion icon="sparkle" hue={40} big />
+            <div><b>On this computer</b>Finds things to do in new email and drafts replies. Your email is never sent anywhere for this.</div>
+            {#if ai.problem}<span class="chip warn">Problem</span>{:else if ai.on}<span class="chip ok">On</span>{/if}
+          </div>
+          {#if ai.unavailable}
+            <p class="fine">{ai.unavailable}</p>
+          {:else if getting}
+            <progress aria-label="Download" max={ai.sizeBytes} value={ai.gotBytes}></progress>
+            <div class="acts">
+              <span>{ai.here ? 'Checking the additional components…' : `Getting additional components: ${size(ai.gotBytes)} of ${size(ai.sizeBytes)}`}</span>
+              <button class="btn" disabled={stopping} onclick={() => { stopping = true; void api.aiStop(); }}>{stopping ? 'Pausing…' : 'Pause'}</button>
+            </div>
+          {:else if ai.on}
+            <p class="fine">{accounts.length ? 'It looks through the last week of your inbox, then through each new email.' : 'Connect a mailbox and it will look for things to do there.'}</p>
+            <div class="acts"><button class="btn" disabled={turning} onclick={() => turn(api.aiTurnOff)}>{turning ? 'Turning off…' : 'Turn off'}</button></div>
+          {:else}
+            <p class="fine">{ai.here ? 'It is already on this computer, because another Turtlebox app uses it.' : `It needs ${size(ai.sizeBytes)} of additional components, shared with your other Turtlebox apps.`}</p>
+            <div class="acts"><button class="btn" disabled={turning} onclick={() => turn(api.aiTurnOn)}>Turn on</button></div>
+          {/if}
+          {#if ai.problem}<p class="fine late" role="alert">{ai.problem}</p>{/if}
+        {/if}
+        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats and projects add tasks and read your replies</div><span class="chip">Not built yet</span></div>
+      </section>
     </div>
   </div>
 </main>

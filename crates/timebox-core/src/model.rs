@@ -137,6 +137,8 @@ pub struct NewItem {
     #[serde(default)]
     pub due: Option<i64>,
     #[serde(default)]
+    pub all_day: bool,
+    #[serde(default)]
     pub options: Vec<String>,
     #[serde(default)]
     pub draft: Option<Draft>,
@@ -160,6 +162,7 @@ impl NewItem {
             icon: String::new(),
             priority: 3,
             due: None,
+            all_day: false,
             options: vec![],
             draft: None,
         }
@@ -175,4 +178,6 @@ pub struct Entry {
     pub who: Who,
     pub name: String,
     pub text: String,
+    /// Read from the service the task came from, not written in TimeBox.
+    pub imported: bool,
 }

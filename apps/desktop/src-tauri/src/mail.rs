@@ -5,10 +5,13 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use timebox_core::Account;
-use timebox_google::{Gmail, OAuthClient, GMAIL_READONLY, SERVICE, SIGN_IN_SCOPES, SIGN_IN_WAIT};
+use timebox_google::{
+    Conversation, Gmail, OAuthClient, GMAIL_READONLY, RECENT, SERVICE, SIGN_IN_SCOPES,
+    SIGN_IN_WAIT, STARRED,
+};
 use tokio::sync::Notify;
 
-use crate::{secrets, text, Answer, Tasks};
+use crate::{ai, secrets, text, Answer, Tasks};
 
 const EVERY: Duration = Duration::from_secs(300);
 
@@ -132,43 +135,66 @@ pub async fn check_mail(app: AppHandle) -> Answer<()> {
     check(&app).await
 }
 
-async fn check(app: &AppHandle) -> Answer<()> {
+pub async fn check(app: &AppHandle) -> Answer<()> {
     let mail = app.state::<Mail>();
     let _one = mail.checking.lock().await;
     let tasks = app.state::<Tasks>();
     let accounts = tasks.store()?.accounts().map_err(text)?;
+    // While the local model is still going through the last emails, it gets no new ones.
+    let reader = ai::reader(app);
+    let mut unread = vec![];
     for a in &accounts {
-        let problem = read(&tasks, a).await.err().unwrap_or_default();
+        let read = read(&tasks, a, reader.is_some()).await;
+        let problem = match read {
+            Ok(found) => {
+                unread.extend(found.into_iter().map(|c| (a.clone(), c)));
+                String::new()
+            }
+            Err(e) => e,
+        };
         // It can have been disconnected while it was being read.
         let _ = tasks.store()?.checked(&a.id, &problem);
     }
     if !accounts.is_empty() {
         let _ = app.emit("changed", ());
     }
+    if let Some(reader) = reader {
+        ai::read(app, reader, unread);
+    }
     Ok(())
 }
 
-async fn read(tasks: &Tasks, a: &Account) -> Answer<()> {
+/// Brings the tasks from one mailbox up to date. Gives back what the local model should look at.
+async fn read(tasks: &Tasks, a: &Account, look: bool) -> Answer<Vec<Conversation>> {
     let client = google().ok_or("This build of TimeBox can't read Gmail.")?;
     let refresh = secrets::get(&key(&a.address))
         .ok_or("The saved sign-in is missing. Sign in with Google again.")?;
     let access = client.refresh(&refresh).await.map_err(|e| e.to_string())?;
-    let seen = tasks
-        .store()?
-        .marks(SERVICE, &format!("{}/", a.address))
-        .map_err(text)?;
-    let found = timebox_google::fetch(&Gmail::new(&access), &seen)
-        .await
-        .map_err(|e| e.to_string())?;
-    let store = tasks.store()?;
-    // Signed out while Gmail was answering: leave no new tasks behind.
-    if !store.accounts().map_err(text)?.iter().any(|b| b.id == a.id) {
-        return Ok(());
+    let gmail = Gmail::new(&access);
+    let mut out = vec![];
+    for query in [STARRED, RECENT].into_iter().take(1 + usize::from(look)) {
+        let seen = tasks
+            .store()?
+            .marks(SERVICE, &format!("{}/", a.address))
+            .map_err(text)?;
+        let found = timebox_google::fetch(&gmail, query, &seen)
+            .await
+            .map_err(|e| e.to_string())?;
+        let store = tasks.store()?;
+        // Signed out while Gmail was answering: leave no new tasks behind.
+        if !store.accounts().map_err(text)?.iter().any(|b| b.id == a.id) {
+            return Ok(vec![]);
+        }
+        for c in found {
+            let reference = timebox_google::reference(&a.address, &c.id);
+            let known = store.made_from(SERVICE, &reference).map_err(text)?;
+            if query == STARRED || known.is_some() {
+                timebox_google::save(&store, &a.address, &c, None).map_err(text)?;
+            }
+            out.push(c);
+        }
     }
-    for c in &found {
-        timebox_google::save(&store, &a.address, c).map_err(text)?;
-    }
-    Ok(())
+    Ok(out)
 }
 
 fn key(address: &str) -> String {
@@ -181,6 +207,7 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let _ = check(&app).await;
+            ai::rest(&app);
             tokio::time::sleep(EVERY).await;
         }
     });

@@ -8,7 +8,7 @@ mod sync;
 
 pub use gmail::Gmail;
 pub use oauth::{OAuthClient, Tokens, GMAIL_READONLY, SIGN_IN_SCOPES, SIGN_IN_WAIT};
-pub use sync::{fetch, save, Conversation, Message, SERVICE};
+pub use sync::{fetch, reference, save, Conversation, Message, Need, RECENT, SERVICE, STARRED};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

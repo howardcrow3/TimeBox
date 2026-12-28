@@ -1,4 +1,5 @@
 //! The app window and the commands its screens call. All the rules live in `timebox-core`.
+mod ai;
 mod mail;
 mod secrets;
 
@@ -123,6 +124,7 @@ pub fn run() {
     app.plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.manage(Tasks(open(app)));
+            app.manage(ai::open(app)?);
             app.manage(mail::Mail::default());
             mail::start(app.handle());
             Ok(())
@@ -148,7 +150,13 @@ pub fn run() {
             mail::cancel_google,
             mail::accounts,
             mail::disconnect,
-            mail::check_mail
+            mail::check_mail,
+            ai::ai_status,
+            ai::ai_turn_on,
+            ai::ai_stop,
+            ai::ai_turn_off,
+            ai::draft_reply,
+            ai::save_draft
         ])
         .run(tauri::generate_context!())
         .expect("TimeBox could not start");
