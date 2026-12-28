@@ -6,9 +6,9 @@ Never paste a secret into a chat, an issue or a file in this repository. It is p
 
 | Part | What it gets you | State on Dec 28, 2026 |
 |---|---|---|
-| 1. Signing values | Updates that install, and no "unknown developer" block on Mac | **To do.** The accounts all exist and work for CeeVee |
-| 2. Check them | Proof, before anything is released | After part 1 |
-| 3. First release | TimeBox 0.1.1 | After part 2 |
+| 1. Signing values | Updates that install, and no "unknown developer" block on Mac | **Done** |
+| 2. Check them | Proof, before anything is released | **Done.** All four checks passed on Dec 28 |
+| 3. First release | The first signed TimeBox | Ready when you say so |
 | 4. Google | Sending mail, then sign-in for people other than you | Client ID and secret are in place |
 | 5. iPhone | TimeBox on your phone through TestFlight | Can start now. The build for it is not written yet |
 | 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | **Done** |
@@ -93,7 +93,7 @@ Open [Actions](https://github.com/howardcrow3/TimeBox/actions), choose **Check r
 - **Update signing key**: the key and password match, and it is the key TimeBox trusts.
 - **Mac signing**: the certificate works and Apple accepts the sign-in.
 - **Windows signing**: Azure signs a test file.
-- **Downloads**: a test file reaches dl.turtlebox.studio. This one already passes.
+- **Downloads**: a test file reaches dl.turtlebox.studio.
 
 A red job names the value that is missing or wrong. If Windows signing says 403 or "forbidden", the app registration needs the role **Artifact Signing Certificate Profile Signer** on the certificate profile.
 
