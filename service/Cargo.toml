@@ -1,0 +1,29 @@
+[package]
+name = "timebox-service"
+description = "Passes locked changes between a person's devices, and lets Claude add tasks. Runs on AWS Lambda, or here for tests."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-sdk-dynamodb = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
+aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "sigv4a"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+lambda_http = { version = "1", default-features = false, features = ["apigw_http"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+timebox-core = { path = "../crates/timebox-core" }
+timebox-mcp = { path = "../crates/timebox-mcp" }
+timebox-sync = { path = "../crates/timebox-sync" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+url = "2"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+timebox-sync = { path = "../crates/timebox-sync", features = ["client"] }
+
+[lints]
+workspace = true
