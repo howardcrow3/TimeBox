@@ -53,15 +53,36 @@ To get the certificate, if you no longer have the `.p12` file you made for CeeVe
 
 ### Windows
 
-Microsoft now calls this service Artifact Signing. It was Trusted Signing when CeeVee was set up. TimeBox can use the same account, certificate profile and app registration.
+You are **not** making a new app or a new client ID. TimeBox uses the app registration you already made for Backer. You copy two IDs from it and add one new client secret to it.
 
-| Secret | Value |
+| Secret | New or reused? |
 |---|---|
-| `AZURE_CLIENT_ID` | In the [Azure portal](https://portal.azure.com): Microsoft Entra ID, App registrations, All applications, the one made for CeeVee's signing. Copy **Application (client) ID** |
-| `AZURE_TENANT_ID` | On the same page, **Directory (tenant) ID** |
-| `AZURE_CLIENT_SECRET` | In the same app registration: Certificates & secrets, **New client secret**, described as "TimeBox". Copy the **Value**, not the Secret ID, right away, because it is shown only once. CeeVee's secret keeps working |
+| `AZURE_CLIENT_ID` | Reused from Backer. Copy it |
+| `AZURE_TENANT_ID` | Reused from Backer. Copy it |
+| `AZURE_CLIENT_SECRET` | New. Azure never shows an old secret again, so TimeBox gets its own |
 
-The signing account's address and names (`HighTurtle`, `TurtlePersonal`) are already in the build.
+**Find Backer's registration**
+
+1. Sign in to the [Azure portal](https://portal.azure.com).
+2. In the search box at the top, type `App registrations` and open it.
+3. Open the **All applications** tab and click the one you made for Backer.
+
+Not sure which one it is? Search the portal for `HighTurtle` and open that signing account, then **Access control (IAM)**, **Role assignments**. The app listed with the role "Certificate Profile Signer" is the right one. If it isn't there, open the certificate profile `TurtlePersonal` and look at its Access control (IAM) instead.
+
+**Copy the two IDs**
+
+4. You are now on the app's **Overview** page. Copy **Application (client) ID** and save it in GitHub as `AZURE_CLIENT_ID`.
+5. On the same page, copy **Directory (tenant) ID** and save it as `AZURE_TENANT_ID`. Ignore **Object ID**, which looks similar.
+
+**Add the new secret**
+
+6. In the menu on the left, open **Certificates & secrets**, then the **Client secrets** tab.
+7. Press **New client secret**. Description: `TimeBox`. Choose when it expires and put that date in your calendar. Press **Add**.
+8. The new row has two codes. Copy the one under **Value**, not the one under **Secret ID**, and save it in GitHub as `AZURE_CLIENT_SECRET`. Do it before leaving the page, because the Value is hidden for good afterwards. If you miss it, delete that row and add another.
+
+Leave the older secrets in the list alone. Backer and CeeVee may be using them, and they keep working beside the new one.
+
+The signing account's address and names (`HighTurtle`, `TurtlePersonal`) are already in the build. Microsoft now calls the service Artifact Signing. It used to be Trusted Signing.
 
 Windows may still show a SmartScreen warning on the first downloads of a signed installer. Microsoft removes it as downloads add up. Signing makes the installer show your name as the publisher.
 
