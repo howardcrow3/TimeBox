@@ -133,5 +133,6 @@
         <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats and projects add tasks and read your replies</div><span class="chip">Not built yet</span></div>
       </section>
     </div>
+    <p class="fine">TimeBox {import.meta.env.VITE_BUILD ? `test build ${import.meta.env.VITE_BUILD}` : 'development build'}</p>
   </div>
 </main>

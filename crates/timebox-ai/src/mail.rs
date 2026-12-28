@@ -134,9 +134,14 @@ pub fn draft(
         "" => "I have not said what to answer. Where it is my decision, leave a gap in square brackets, such as [yes or no].".into(),
         s => format!("What I want to say, in short: {}\nWrite that out as a full, polite reply.", s.chars().take(1000).collect::<String>()),
     };
+    let name = letters
+        .iter()
+        .rfind(|l| !l.mine)
+        .map_or("the sender", |l| &l.name);
     let raw = ask(&Request {
         prompt: include_str!("../prompts/reply.md")
             .replace("{{say}}", &say)
+            .replace("{{name}}", name)
             .replace("{{email}}", &conversation(subject, letters)),
         grammar: None,
         max_tokens: 500,

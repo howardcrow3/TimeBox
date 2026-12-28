@@ -12,6 +12,8 @@
   let items = $state<Item[]>([]);
   let accounts = $state<Account[]>([]);
   let ai = $state<Ai>();
+  let google = $state(false);
+  void api.googleAvailable().then((a) => (google = a));
   let drafting = $state<Record<string, boolean>>({});
   let lists = $state<List[]>([]);
   let naming = $state(false);
@@ -251,6 +253,9 @@
       {#each from as [k, name, icon] (k)}{@render link(`from:${k}`, name, icon, items.filter((i) => inView(i, `from:${k}`, now)).length)}{/each}
       {@render link('connections', 'Connections', 'plugs', 0)}
     </nav>
+    {#if google && loaded && !accounts.length && view !== 'connections'}
+      <button class="btn connect" onclick={() => show('connections')}><Icon name="envelope" size={16} />Connect Gmail</button>
+    {/if}
   </aside>
 
   {#if view === 'connections'}

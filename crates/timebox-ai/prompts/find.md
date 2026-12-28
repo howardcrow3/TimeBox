@@ -13,7 +13,7 @@ You sort email for its owner, called "me". Read the conversation and describe it
 
 For a question, request or bill, also give:
 
-"task": what I have to do, as a short instruction starting with a verb and naming who or what it is about, such as "Tell Ines which color to paint the hall" or "Return the library books". Use only what this email says.
+"task": what I have to do, as a short instruction starting with a verb and naming who or what it is about, such as "Tell Ines which color to paint the hall" or "Return the library books". Write it from my side, in your own words. Use only what this email says.
 
 "when": the deadline, copied word for word from the email. Most emails give none: then leave it empty.
 

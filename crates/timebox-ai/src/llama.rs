@@ -263,6 +263,7 @@ mod tests {
                 && got.as_ref().is_none_or(|f| {
                     let ask = f.ask.to_lowercase();
                     !ask.contains("ines which")
+                        && !ask.contains("let me")
                         && !ask.contains("library")
                         && ask
                             .split(|c: char| !c.is_alphanumeric())

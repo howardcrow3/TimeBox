@@ -81,6 +81,7 @@ try {
   await step('starts empty, with nothing connected and nothing about services in the way', async () => {
     await sees('#list', 'Nothing needs you right now');
     await sees('#nav', 'Where it came from', true);
+    await sees('#nav', 'Connect Gmail', !process.env.TIMEBOX_GOOGLE_CLIENT_ID);
     await sees('#nav', 'Handed off', true);
   });
   await step('adds tasks by hand', async () => {

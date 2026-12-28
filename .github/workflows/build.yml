@@ -68,11 +68,19 @@ jobs:
           [ -n "$SECRET" ] && echo "Client secret: set" || echo "::warning::Client secret: missing"
       - run: npm run tauri build -- --features llama
         env:
+          VITE_BUILD: ${{ github.run_number }}
           # Signs the Mac app for this computer only, which Apple silicon needs before it runs anything.
           APPLE_SIGNING_IDENTITY: "-"
           # Without these the build works, but has no Google sign-in button.
           TIMEBOX_GOOGLE_CLIENT_ID: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_ID }}
           TIMEBOX_GOOGLE_CLIENT_SECRET: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_SECRET }}
+      - name: Check that the finished app has its Google client in it
+        shell: bash
+        env: { ID: "${{ secrets.TIMEBOX_GOOGLE_CLIENT_ID }}" }
+        run: |
+          [ -n "$ID" ] || exit 0
+          app=../../target/release/timebox-desktop; [ -f "$app" ] || app=$app.exe
+          grep -aqF "$ID" "$app" && echo "The Google client is in the app"
       - uses: actions/upload-artifact@v4
         with: { name: "TimeBox-${{ matrix.name }}", path: "${{ matrix.files }}", retention-days: 14, if-no-files-found: error }
 
