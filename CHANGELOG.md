@@ -4,6 +4,8 @@ The Release workflow puts the section of the version it releases on the release'
 
 ## 0.1.1
 
+The first release: your own tasks, lists, steps and repeats, and Gmail emails you star. Everything is kept on your computer. New since the test builds:
+
 - TimeBox looks for a newer version on its own and shows a banner when there is one. "Install and restart" does the rest.
 - Reply to an email from its task. TimeBox shows who it goes to, sends it, and marks the task done.
 - Claude Desktop and Claude Code on your computer can add tasks, ask you things and read your answers. Turn it on under Connections.

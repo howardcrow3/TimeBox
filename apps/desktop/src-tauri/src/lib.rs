@@ -138,12 +138,17 @@ pub fn run() {
             app.manage(Tasks(open(app)));
             app.manage(ai::open(app)?);
             app.manage(mail::Mail::default());
+            #[cfg(desktop)]
+            app.manage(voice::open(app)?);
+            // Only now, because its first questions need all of the above.
+            for window in &app.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(app, window)?.build()?;
+            }
             mail::start(app.handle());
             #[cfg(any(windows, target_os = "macos"))]
             desk::stay(app)?;
             #[cfg(desktop)]
             {
-                app.manage(voice::open(app)?);
                 desk::start(app.handle());
                 updates::start(app.handle());
             }
