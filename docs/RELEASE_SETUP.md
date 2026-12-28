@@ -8,7 +8,7 @@ Never paste a secret into a chat, an issue or a file in this repository. It is p
 |---|---|---|
 | 1. Signing values | Updates that install, and no "unknown developer" block on Mac | **Done** |
 | 2. Check them | Proof, before anything is released | **Done.** All four checks passed on Dec 28 |
-| 3. First release | The first signed TimeBox | Ready when you say so |
+| 3. First release | The first signed TimeBox | **Done.** 0.1.1 came out on Dec 28. The same steps release every later version |
 | 4. Google | Sending mail, then sign-in for people other than you | Client ID and secret are in place |
 | 5. iPhone | TimeBox on your phone through TestFlight | Can start now. The build for it is not written yet |
 | 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | **Done** |
@@ -31,7 +31,7 @@ Open [TimeBox's Actions secrets](https://github.com/howardcrow3/TimeBox/settings
 
 This must be the same key CeeVee uses. Look where you kept its backup, such as your password manager.
 
-**If you can't find it, say so before the first release.** Nobody has a released copy of TimeBox yet, so it can still be given a new key of its own. After the first release the key can't simply be swapped: installed copies refuse updates signed with any other key. Keep two backups that are not on GitHub.
+**Never lose or replace it.** TimeBox is released now, and installed copies refuse updates signed with any other key. Keep two backups that are not on GitHub.
 
 ### Mac
 
