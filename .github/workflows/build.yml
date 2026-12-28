@@ -4,7 +4,7 @@ name: Build
 
 on:
   push:
-    paths-ignore: ["app/**", "agent/**", "**.md"]
+    paths-ignore: ["app/**", "agent/**", "**.md", ".github/workflows/update-test.yml"]
   workflow_dispatch:
   workflow_call:
     inputs:

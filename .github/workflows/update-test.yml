@@ -51,11 +51,12 @@ jobs:
       - name: Install the old one, open it and wait
         run: |
           (cd new && exec python3 -m http.server 8123 --bind 127.0.0.1) &
+          curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8123/stable.json > /dev/null
           if [ "$RUNNER_OS" = macOS ]; then
             app=/Applications/TimeBox.app
             version() { plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist; }
             running() { pgrep -x timebox-desktop; }
-            mv old/TimeBox.app $app; open $app
+            mv old/TimeBox.app $app; open --stdout log --stderr log $app
           else
             app="$LOCALAPPDATA\\TimeBox\\timebox-desktop.exe"
             version() { powershell -NoProfile -Command "(Get-Item '$app').VersionInfo.ProductVersion" | tr -d '\r'; }
@@ -72,4 +73,5 @@ jobs:
               [ "$(running)" = "$now" ] && echo "Updated to $v and started again as $now" && exit 0
             fi
           done
+          cat log 2>/dev/null || true
           echo "::error::Still ${v:-missing}, running as ${now:-nothing}"; exit 1
