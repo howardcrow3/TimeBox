@@ -1,0 +1,15 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: The certificate for TimeBox sync. CloudFront takes only ones from us-east-1, so it has its own stack there.
+Parameters:
+  DomainName: { Type: String }
+  HostedZoneId: { Type: String }
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions: [{ DomainName: !Ref DomainName, HostedZoneId: !Ref HostedZoneId }]
+Outputs:
+  CertificateArn:
+    Value: !Ref Certificate

@@ -1,22 +1,30 @@
 //! The real client against the real service over HTTP. Set TABLE, BUCKET and AWS_ENDPOINT_URL to run it
-//! against a stand-in for AWS instead of memory.
+//! against a stand-in for AWS instead of memory, or SYNC_SITE to check the one that is live. Each test
+//! deletes what it made.
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use timebox_sync::wire::MOST_PART;
-use timebox_sync::{Client, Device, Error, Keyring, Stream};
+use timebox_sync::{text, Client, Device, Error, Keyring, Stream};
 
-struct Running(Child, String);
+struct Running(Option<Child>, String);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
 impl Running {
     async fn new() -> Self {
+        if let Ok(site) = std::env::var("SYNC_SITE") {
+            return Self(None, site);
+        }
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = free.local_addr().unwrap().to_string();
         drop(free);
@@ -26,9 +34,10 @@ impl Running {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
+        let s = Self(Some(child), site);
         for _ in 0..100 {
-            if reqwest::get(format!("{site}/health")).await.is_ok() {
-                return Self(child, site);
+            if reqwest::get(format!("{}/health", s.1)).await.is_ok() {
+                return s;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -199,6 +208,127 @@ async fn strangers_and_bad_requests_get_nowhere() {
     }
     mine.forget().await.unwrap();
     theirs.forget().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ai_finds_its_way_in_from_the_address_alone() {
+    let s = Running::new().await;
+    let mac = s.device();
+    let (ring, _) = mac.start().await.unwrap();
+    mac.set_zone("America/Los_Angeles").await.unwrap();
+
+    let ai = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let ask = |method: &str, args: Value| {
+        let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": args });
+        ai.post(format!("{}/mcp", s.1)).json(&ask)
+    };
+    let get = async |url: String| {
+        ai.get(url)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+
+    let no = ask("ping", json!({})).send().await.unwrap();
+    assert_eq!(no.status(), 401);
+    let about = no.headers()["www-authenticate"].to_str().unwrap();
+    let about = about.split('"').nth(1).unwrap().to_string();
+    let site = get(about).await["authorization_servers"][0].clone();
+    let site = site.as_str().unwrap();
+    let ways = get(format!("{site}/.well-known/oauth-authorization-server")).await;
+    let way = |name: &str| ways[name].as_str().unwrap().to_string();
+
+    let back = "https://claude.ai/api/mcp/auth_callback";
+    let me = json!({ "client_name": "Claude", "redirect_uris": [back] });
+    let me = ai
+        .post(way("registration_endpoint"))
+        .json(&me)
+        .send()
+        .await
+        .unwrap();
+    let me = me.json::<Value>().await.unwrap()["client_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let challenge = text::encode(&Sha256::digest(b"verifier"));
+    let ways_in = [
+        ("response_type", "code"),
+        ("client_id", &me),
+        ("redirect_uri", back),
+        ("state", "s"),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+    ];
+    let page = ai
+        .get(way("authorization_endpoint"))
+        .query(&ways_in)
+        .send()
+        .await
+        .unwrap();
+    let cookie = page.headers()["set-cookie"].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_string();
+    let html = page.text().await.unwrap();
+    let code = &html.split("class=\"code\">").nth(1).unwrap()[..9];
+
+    let asking = mac.asking(code).await.unwrap();
+    assert_eq!(asking.name, "Claude");
+    let connection = mac.let_in(code, &asking, &ring).await.unwrap();
+    let done = ai
+        .get(format!("{site}/oauth/finish"))
+        .header("cookie", cookie);
+    let done = done.send().await.unwrap();
+    let to = reqwest::Url::parse(done.headers()["location"].to_str().unwrap()).unwrap();
+    let code = to
+        .query_pairs()
+        .find(|(n, _)| n == "code")
+        .unwrap()
+        .1
+        .into_owned();
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", &code),
+        ("client_id", &me),
+        ("redirect_uri", back),
+        ("code_verifier", "verifier"),
+    ];
+    let token = ai
+        .post(way("token_endpoint"))
+        .form(&form)
+        .send()
+        .await
+        .unwrap();
+    let token = token.json::<Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let task = json!({ "name": "add_task", "arguments": { "title": "Say hello" } });
+    let made = ask("tools/call", task.clone())
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        made.json::<Value>().await.unwrap()["result"]["isError"],
+        false
+    );
+    let news = mac.fetch(&ring, Stream::Shared, 0).await.unwrap();
+    assert!(texts(&news)[0].contains("Say hello"));
+
+    mac.disconnect(&connection.id).await.unwrap();
+    let out = ask("tools/call", task)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(out.status(), 401);
+    mac.forget().await.unwrap();
 }
 
 fn now() -> i64 {

@@ -310,6 +310,7 @@ impl Client {
             .map(drop)
     }
 
+    /// Puts an AI service out at once.
     pub async fn disconnect(&self, connection: &str) -> Result<()> {
         self.delete(&format!("/v1/connections/{connection}")).await
     }

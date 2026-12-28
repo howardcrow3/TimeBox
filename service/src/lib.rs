@@ -151,9 +151,12 @@ impl Service {
     /// Counts tries from one internet address, which is kept only as a hash that changes daily.
     async fn few(&self, what: &str, r: &Request, most: u64, now: i64) -> Result<(), Failure> {
         let day = now / 86_400;
-        let from = r.header("cloudfront-viewer-address");
-        // The part after the last colon is the port.
-        let from = from.rsplit_once(':').map_or(from, |(ip, _)| ip);
+        // CloudFront writes this one, over whatever was sent. A home has many IPv6 addresses, which
+        // start alike.
+        let from = match r.header("x-tb-from").parse() {
+            Ok(std::net::IpAddr::V6(ip)) => format!("{:x?}", &ip.segments()[..4]),
+            _ => r.header("x-tb-from").into(),
+        };
         let who = hash(&format!("{day} {from} {}", self.secret));
         let kind = format!("N#{what}#{who}");
         for _ in 0..5 {

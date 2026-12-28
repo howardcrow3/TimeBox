@@ -1,0 +1,209 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  TimeBox sync, pay-per-use only. CloudFront in front of one arm64 Lambda function (this folder, in Rust), one
+  DynamoDB table and one S3 bucket. What people sync is locked before it gets here. See docs/SYNC.md.
+
+Parameters:
+  DomainName: { Type: String }
+  HostedZoneId: { Type: String, Description: The Route 53 zone that DomainName is in. }
+  CertificateArn: { Type: String, Description: The certificate from cert.yaml. }
+  AtOnce:
+    Type: Number
+    Default: 20
+    Description: The most requests answered at the same time, which also limits what a flood can cost. 0 turns sync off.
+  AlertEmail: { Type: String, Description: Hears about it when sync costs more than expected. }
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: timebox-sync
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      AttributeDefinitions:
+        - { AttributeName: kind, AttributeType: S }
+        - { AttributeName: key, AttributeType: S }
+      KeySchema:
+        - { AttributeName: kind, KeyType: HASH }
+        - { AttributeName: key, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: until, Enabled: true }
+
+  # The full locked copies.
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub timebox-sync-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: replaced-copies
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+          - Id: delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  # CloudFront sends it with each request, so the function's own address is of no use to anyone.
+  OriginSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: timebox/sync-origin
+      Description: What CloudFront shows the TimeBox sync function
+      GenerateSecretString: { PasswordLength: 48, ExcludePunctuation: true }
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/lambda/timebox-sync, RetentionInDays: 30 }
+
+  Function:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: timebox-sync
+      CodeUri: build/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 30
+      ReservedConcurrentExecutions: !Ref AtOnce
+      LoggingConfig: { LogGroup: !Ref Logs }
+      FunctionUrlConfig: { AuthType: NONE }
+      Environment:
+        Variables:
+          TABLE: !Ref Table
+          BUCKET: !Ref Bucket
+          SITE: !Sub https://${DomainName}
+          ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}}}'
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+              Resource: !Sub ${Bucket.Arn}/*
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt Bucket.Arn
+
+  # Since late 2025 a public address needs this too.
+  FunctionPublic:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  # Writes where a request came from, for the limits on tries, over anything the sender put there.
+  Edge:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: timebox-sync-from
+      AutoPublish: true
+      FunctionConfig: { Comment: Notes where a request came from, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          event.request.headers['x-tb-from'] = { value: event.viewer.ip };
+          return event.request;
+        }
+
+  # AI services find the sign-in by this header. Lambda renames the one that the function sends.
+  SignIn:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: timebox-sync-sign-in
+        CustomHeadersConfig:
+          Items:
+            - Header: WWW-Authenticate
+              Value: !Sub Bearer resource_metadata="https://${DomainName}/.well-known/oauth-protected-resource"
+              Override: true
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: TimeBox sync
+        Aliases: [!Ref DomainName]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: function
+            DomainName: !Select [2, !Split ['/', !GetAtt FunctionUrl.FunctionUrl]]
+            CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] }
+            OriginCustomHeaders:
+              - HeaderName: x-tb-origin
+                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginSecret}}}'
+        CacheBehaviors:
+          - PathPattern: /mcp
+            ResponseHeadersPolicyId: !Ref SignIn
+            TargetOriginId: function
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            Compress: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt Edge.FunctionMetadata.FunctionARN }
+        DefaultCacheBehavior:
+          TargetOriginId: function
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          Compress: false
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt Edge.FunctionMetadata.FunctionARN }
+
+  Dns:
+    Type: AWS::Route53::RecordSetGroup
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !Ref DomainName
+          Type: A
+          AliasTarget: { DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2 }
+        - Name: !Ref DomainName
+          Type: AAAA
+          AliasTarget: { DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2 }
+
+  # Counts what has the tag app = timebox-sync, which the deploy puts on everything here.
+  Spending:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: timebox-sync
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: 25, Unit: USD }
+        CostFilters: { TagKeyValue: ['user:app$timebox-sync'] }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  FunctionUrl:
+    Value: !GetAtt FunctionUrl.FunctionUrl

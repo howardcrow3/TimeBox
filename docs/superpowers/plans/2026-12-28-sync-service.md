@@ -15,11 +15,11 @@
 
 ## Tasks
 
-- [ ] 1. `timebox-sync`: keys, locking, device identity, linking code, recovery code. Tests: a changed byte, stream, number or key fails to open; a linking code made for other keys is refused.
-- [ ] 2. `service/` devices: create, append, read, full copies, link, recover, remove, delete everything. Tests with the real client over HTTP against the in-memory store.
-- [ ] 3. DynamoDB and S3 behind the same trait. The same tests run against moto.
-- [ ] 4. Claude sign-in: discovery, registration, approval page, tokens. Then `/mcp` on top of `timebox-mcp`.
-- [ ] 5. `service/template.yaml` and the deploy workflow, then a live check that makes a throwaway space and deletes it.
+- [x] 1. `timebox-sync`: keys, locking, device identity, linking code, recovery code. Tests: a changed byte, stream, number or key fails to open; a linking code made for other keys is refused.
+- [x] 2. `service/` devices: create, append, read, full copies, link, recover, remove, delete everything. Tests with the real client over HTTP against the in-memory store.
+- [x] 3. DynamoDB and S3 behind the same trait. The same tests run against moto.
+- [x] 4. Claude sign-in: discovery, registration, approval page, tokens. Then `/mcp` on top of `timebox-mcp`.
+- [x] 5. `service/template.yaml` and the deploy workflow, then a live check that makes a throwaway space and deletes it.
 
 Later, with the app: turning sync on, linking and approving Claude in Connections. With the iPhone app: Apple notifications.
 

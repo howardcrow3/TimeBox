@@ -224,7 +224,11 @@ impl Db {
                 .key_condition_expression("kind = :k AND #key BETWEEN :from AND :to")
                 .expression_attribute_names("#key", "key")
                 .expression_attribute_values(":k", text(kind))
-                .expression_attribute_values(":from", text(from))
+                // DynamoDB refuses an empty one, and every key here comes after a space.
+                .expression_attribute_values(
+                    ":from",
+                    text(if from.is_empty() { " " } else { from }),
+                )
                 .expression_attribute_values(":to", text(to))
                 .send()
                 .await

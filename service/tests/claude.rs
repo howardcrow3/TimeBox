@@ -413,6 +413,28 @@ async fn a_question_reaches_the_person_and_the_answer_goes_back() {
     assert_eq!(task.due, Some(1_799_449_200_000));
     mac.reply(id, "B, but bigger").unwrap();
     w.sync(&mac, &mut last, &mut sent).await;
+    // A device whose clock is years ahead can't have the last word for good.
+    let mut wrong = mac.everything(Scope::Shared).unwrap();
+    wrong.retain(|c| c.field == "title");
+    wrong[0].value = json!("From the future");
+    wrong[0].at = (T + 9 * 366 * 86_400) * 1000;
+    let data = Locked(
+        w.ring
+            .shared
+            .lock_change(Stream::Shared, &serde_json::to_vec(&wrong).unwrap()),
+    );
+    let a = Append {
+        stream: Stream::Shared,
+        after: last,
+        data,
+    };
+    assert_eq!(
+        w.mine("POST", "/v1/changes", &json!(a), T).await.status,
+        200
+    );
+    let got = w.call(&access, "get_task", json!({ "id": id })).await;
+    assert!(!got.to_string().contains("future"));
+    last += 1;
 
     let got = w.call(&access, "read_replies", json!({})).await;
     assert_eq!(got["tasks"][0]["replies"][0]["text"], "B, but bigger");
@@ -428,13 +450,13 @@ async fn a_question_reaches_the_person_and_the_answer_goes_back() {
     .await;
     w.sync(&mac, &mut last, &mut sent).await;
     assert_eq!(mac.item(id).unwrap().state, State::Done);
-    assert_eq!(last, 3, "reading adds nothing");
+    assert_eq!(last, 4, "reading adds nothing");
 
     // The same after the changes were put together in one copy.
     let plain = serde_json::to_vec(&mac.everything(Scope::Shared).unwrap()).unwrap();
     assert!(!String::from_utf8_lossy(&plain).contains("secret"));
-    let locked = w.ring.shared.lock_copy(Stream::Shared, 3, &plain);
-    let (path, time) = ("/v1/copy/shared/3/0", T.to_string());
+    let locked = w.ring.shared.lock_copy(Stream::Shared, 4, &plain);
+    let (path, time) = ("/v1/copy/shared/4/0", T.to_string());
     let (who, sign) = (
         w.device.public().id(),
         w.device.sign("PUT", path, T, &locked),
@@ -453,7 +475,7 @@ async fn a_question_reaches_the_person_and_the_answer_goes_back() {
         body: locked,
     };
     assert_eq!(w.service.answer(&r, T).await.status, 204);
-    let copy = json!({ "stream": "shared", "upto": 3, "parts": 1 });
+    let copy = json!({ "stream": "shared", "upto": 4, "parts": 1 });
     assert_eq!(w.mine("POST", "/v1/copy", &copy, T).await.status, 204);
     let got = w.call(&access, "get_task", json!({ "id": id })).await;
     assert!(got.to_string().contains("Made it bigger"));
