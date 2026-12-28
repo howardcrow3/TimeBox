@@ -78,7 +78,7 @@ export function computer(port, more = {}) {
   }
   function end() {
     driver.kill();
-    fs.rmSync(data, { recursive: true, force: true });
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
   return { env, launch, quit, call: (method, url, b) => call(method, `${at}${url}`, b), run, click, type, set, sees, shot, add, end };
 }
