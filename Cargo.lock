@@ -4713,7 +4713,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-ai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -4730,7 +4730,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4745,7 +4745,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "cpal",
@@ -4769,7 +4769,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-google"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -4786,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde_json",
