@@ -72,11 +72,33 @@ pub fn find(
     }
     Ok(Some(Finding {
         ask: task.into(),
-        // A date before the email or far after it is a misreading.
-        due: soon(&f.when, sent)
-            .or_else(|| NaiveDate::parse_from_str(&f.due, "%Y-%m-%d").ok())
-            .filter(|d| *d >= sent && *d <= sent + Days::new(400)),
+        due: due(&f, letters.last().map_or("", |l| &l.text), sent),
     }))
+}
+
+/// No date is better than a wrong one, so it counts only when the email itself gives it.
+fn due(f: &Found, email: &str, sent: NaiveDate) -> Option<NaiveDate> {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (said, email) = (words(&f.when), words(email));
+    if said.is_empty() || !email.windows(said.len()).any(|w| w == said) {
+        return None;
+    }
+    // Without a number in it there is no date the model can have read.
+    let dated = f.when.contains(|c: char| c.is_ascii_digit());
+    soon(&f.when, sent)
+        .or_else(|| {
+            NaiveDate::parse_from_str(&f.due, "%Y-%m-%d")
+                .ok()
+                .filter(|_| dated)
+        })
+        // A date before the email or far after it is a misreading.
+        .filter(|d| *d >= sent && *d <= sent + Days::new(400))
 }
 
 /// The day meant by words like "by Thursday morning". Small models often count these wrong. `None`
@@ -208,7 +230,9 @@ mod tests {
 
     #[test]
     fn an_email_that_asks_for_something_is_a_task_with_its_date() {
-        let f = look(r#"{"kind":"request","task":"Sign the lease","due":"2027-01-08"}"#);
+        let f = look(
+            r#"{"kind":"request","task":"Sign the lease","when":"by Friday","due":"2027-01-09"}"#,
+        );
         assert_eq!(
             f.unwrap(),
             Some(Finding {
@@ -222,10 +246,21 @@ mod tests {
 
     #[test]
     fn impossible_dates_are_dropped_and_bad_answers_are_only_about_that_email() {
-        for due in ["2026-01-08", "2029-01-08", "2027-13-39", ""] {
-            let raw = format!(r#"{{"kind":"request","task":"Sign","due":"{due}"}}"#);
-            let f = find(|_| Ok(raw.clone()), "Hi", &[letter(false, "x")]);
-            assert_eq!(f.unwrap().unwrap().due, None, "{due}");
+        let email = "Sign by January 8. Or which day suits you?";
+        for (when, due, right) in [
+            ("by January 8", "2027-01-08", true),
+            ("by January 8", "2026-01-08", false),
+            ("by January 8", "2029-01-08", false),
+            ("by January 8", "2027-13-39", false),
+            ("by Monday", "2027-01-11", false),
+            ("January 9", "2027-01-09", false),
+            ("which day suits you?", "2027-01-05", false),
+            ("", "", false),
+        ] {
+            let raw =
+                format!(r#"{{"kind":"request","task":"Sign","when":"{when}","due":"{due}"}}"#);
+            let f = find(|_| Ok(raw.clone()), "Hi", &[letter(false, email)]);
+            assert_eq!(f.unwrap().unwrap().due.is_some(), right, "{when} {due}");
         }
         assert!(matches!(
             look(r#"{"kind":"request","task":"Si"#),

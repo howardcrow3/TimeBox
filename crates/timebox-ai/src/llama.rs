@@ -235,7 +235,7 @@ mod tests {
         // Subject, sender, email, whether it needs the person, and the date when one is certain.
         let cases = [
             ("Lease renewal", "Dana Reyes", "Hi, the renewal is attached. Could you sign it and send it back by Friday? Thanks, Dana", true, friday),
-            ("Dinner?", "Sam", "Are you free for dinner on Saturday? Let me know and I'll book a table.", true, None),
+            ("Dinner?", "Sam", "Are you free for dinner on Saturday? Let me know and I'll book a table.", true, Some("2027-01-09")),
             ("Your January water bill", "City Water", "Your bill of $42.10 is ready. Payment is due by January 20, 2027. Automatic payment is not set up on this account.", true, Some("2027-01-20")),
             ("Permission slip", "Oak School", "Please return the signed permission slip for the museum trip tomorrow. Students without one stay at school.", true, Some("2027-01-06")),
             ("Quote for the fence", "Pat Lin", "The fence comes to 2,300 with cedar or 1,900 with pine. Which one do you want us to order?", true, None),
@@ -251,14 +251,25 @@ mod tests {
             ("How did we do?", "Corner Hotel", "Thank you for staying with us. Take our two-minute survey for a chance to win a free night.", false, None),
             ("Join our free webinar", "Growth Tools", "Save your seat! Learn five ways to grow your business. Register now, places are limited.", false, None),
         ];
-        let (mut right, mut dates) = (0, 0);
+        let (mut right, mut dates, mut wrong) = (0, 0, 0);
         for (subject, from, text, needs, due) in &cases {
             let began = std::time::Instant::now();
             let got = find(ask, subject, &[letter(from, text)]).unwrap();
             let day = got.as_ref().and_then(|f| f.due).map(|d| d.to_string());
             let good = got.is_some() == *needs;
-            let good = good && got.as_ref().is_none_or(|f| f.ask.len() > 8);
+            // About this email, and not copied from the examples in the question.
+            let email = format!("{subject} {from} {text}").to_lowercase();
+            let good = good
+                && got.as_ref().is_none_or(|f| {
+                    let ask = f.ask.to_lowercase();
+                    !ask.contains("ines which")
+                        && !ask.contains("library")
+                        && ask
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|w| w.len() > 3 && email.contains(w))
+                });
             right += usize::from(good);
+            wrong += usize::from(day.is_some() && day.as_deref() != *due);
             dates += usize::from(due.is_some() && day.as_deref() == *due);
             println!(
                 "{} {subject}: {got:?} in {:.0?}",
@@ -266,7 +277,10 @@ mod tests {
                 began.elapsed()
             );
         }
-        println!("{right} of {} right, {dates} of 5 dates", cases.len());
+        println!(
+            "{right} of {} right, {dates} of 6 dates, {wrong} wrong",
+            cases.len()
+        );
         let reply = draft(
             ask,
             "Quote for the fence",
@@ -276,10 +290,13 @@ mod tests {
         .unwrap();
         println!("Reply:\n{reply}");
         assert!(
-            reply.to_lowercase().contains("cedar") && !reply.contains("think>"),
+            reply.contains("Pat")
+                && reply.to_lowercase().contains("cedar")
+                && !reply.contains("think>"),
             "{reply}"
         );
         assert!(right >= 14, "{right} right");
+        assert_eq!(wrong, 0, "no date is better than a wrong one");
         assert!(dates >= 4, "{dates} dates");
     }
 }

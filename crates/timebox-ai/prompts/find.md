@@ -13,9 +13,9 @@ You sort email for its owner, called "me". Read the conversation and describe it
 
 For a question, request or bill, also give:
 
-"task": what I have to do, as a short instruction starting with a verb and naming who or what it is about, such as "Tell Dana whether Friday works", "Send Chris the signed form" or "Pay the $42 phone bill". Use only what the emails say.
+"task": what I have to do, as a short instruction starting with a verb and naming who or what it is about, such as "Tell Ines which color to paint the hall" or "Return the library books". Use only what this email says.
 
-"when": the deadline, copied from the email in its own words, such as "by Monday" or "before March 3". Empty when the email gives none.
+"when": the deadline, copied word for word from the email. Most emails give none: then leave it empty.
 
 "due": that deadline as YYYY-MM-DD. The newest email was sent on {{sent}}. Look days up here:
 {{days}}
