@@ -73,12 +73,14 @@ async fn a_change_reaches_a_linked_device_and_two_at_once_lose_nothing() {
     refused(mac.start().await, 409);
 
     let code = phone.ask_link().await.unwrap();
-    refused(phone.keyring().await, 403);
+    refused(phone.linked(&code).await, 403);
     refused(mac.approve_link("0000-0000-0000-0000", &ring).await, 404);
     let typed = code.to_lowercase().replace('-', "");
     mac.approve_link(&typed, &ring).await.unwrap();
     refused(mac.approve_link(&code, &ring).await, 404);
-    let theirs = phone.keyring().await.unwrap();
+    let other = timebox_sync::LinkCode::new().code();
+    assert!(matches!(phone.linked(&other).await, Err(Error::Locked)));
+    let theirs = phone.linked(&code).await.unwrap();
     assert!(theirs == ring);
 
     assert_eq!(mac.send(&ring, S, 0, b"one").await.unwrap(), 1);
@@ -139,7 +141,7 @@ async fn a_removed_device_is_out_and_the_recovery_code_still_works() {
     let (ring, recovery) = mac.start().await.unwrap();
     let code = lost.ask_link().await.unwrap();
     mac.approve_link(&code, &ring).await.unwrap();
-    let old = lost.keyring().await.unwrap();
+    let old = lost.linked(&code).await.unwrap();
     mac.send(&ring, S, 0, b"before").await.unwrap();
 
     let known = mac.members().await.unwrap();

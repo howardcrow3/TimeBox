@@ -35,7 +35,11 @@ Signed with the device key over `method \n path?query \n time \n sha256(body)`, 
 
 ## Linking a device
 
-The new device posts its public keys to `/v1/links`. The code it shows is the first 80 bits of their hash, so the service can't swap in keys of its own: the approving device hashes what it got and compares. The approving device then posts the keyring locked to the new device. A code lasts 10 minutes and works once.
+The code that the new device shows is 80 random bits, and the service never gets it. The device posts to `/v1/links` its public keys, a name for the code (a hash of it) and a seal over the keys made with the code. The approving device gets the code from the person, finds the request by its name and checks the seal, so the service can't swap in a device of its own. It then posts the keyring locked to the new device, with a proof made from the code and the first two keys. The new device checks that proof, so the service can't pass off a keyring of its own either. A code lasts 10 minutes and works once.
+
+The recovery code comes with the same kind of proof, made when sync is turned on. The first keys never change, so both proofs stay good after a device is removed. A device that is already in checks that a renewed keyring still has all the keys it knows.
+
+What this does not stop: someone who runs the service together with a device that was removed, because that device still knows the older keys.
 
 ## What a change is
 

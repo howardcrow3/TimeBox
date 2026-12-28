@@ -17,6 +17,8 @@ pub struct NewSpace {
     pub keyring: Locked,
     pub recovery: Public,
     pub recovery_keyring: Locked,
+    /// For whoever has the recovery code: these are the person's keys.
+    pub proof: Locked,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,11 +67,18 @@ pub struct NewCopy {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Link {
     pub device: Public,
+    /// The code's name at the service, which says nothing about the code.
+    pub find: String,
+    /// Made with the code, for these exact keys.
+    pub seal: Locked,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Approve {
     pub keyring: Locked,
+    /// For a new device or the recovery code: these are the person's keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<Locked>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

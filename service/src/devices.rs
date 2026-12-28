@@ -112,8 +112,8 @@ impl Service {
             ("GET", ["members"]) => {
                 return Ok(Response::json(200, &self.members(&me.space).await?.1))
             }
-            ("GET", ["links", code]) => return self.see_link(code, now).await,
-            ("POST", ["links", code]) => return self.approve_link(r, &me, code, now).await,
+            ("GET", ["links", find]) => return self.see_link(find, now).await,
+            ("POST", ["links", find]) => return self.approve_link(r, &me, find, now).await,
             ("DELETE", ["space"]) => return self.forget(&me.space, id).await,
             _ if me.recovery => {
                 return no(
@@ -205,6 +205,7 @@ impl Service {
         let space_id = text::encode(&timebox_sync::random::<16>());
         let mut ops = vec![Op::Put(Row::new(space(&space_id), "meta", &now), When::New)];
         ops.extend(join(&space_id, new.device, new.keyring.0, false));
+        ops.push(proof(&space_id, &new.recovery, &new.proof));
         ops.extend(join(&space_id, new.recovery, new.recovery_keyring.0, true));
         for s in [Stream::Private, Stream::Shared] {
             ops.push(Op::Put(
@@ -220,19 +221,19 @@ impl Service {
 
     async fn ask_link(&self, r: &Request, id: &str, now: i64) -> Result<Response> {
         let link: Link = r.json()?;
-        if link.device.id() != id {
+        if link.device.id() != id || link.find.len() != 43 {
             return no(400, "bad_request", "TimeBox sync did not understand that.");
         }
         self.few("link", r, 100, now).await?;
-        let row = Row::new(format!("L#{}", link.device.code()), "-", &link);
+        let row = Row::new(format!("L#{}", link.find), "-", &link);
         self.db
             .write(vec![Op::Put(row.until(now + LINK_SECONDS), When::Always)])
             .await?;
         Ok(Response::empty(201))
     }
 
-    async fn see_link(&self, code: &str, now: i64) -> Result<Response> {
-        match self.db.get(&format!("L#{}", tidy(code)?), "-", now).await? {
+    async fn see_link(&self, find: &str, now: i64) -> Result<Response> {
+        match self.db.get(&format!("L#{find}"), "-", now).await? {
             Some(row) => Ok(Response::json(200, &row.read::<Link>()?)),
             None => no(404, "no_code", NO_CODE),
         }
@@ -242,10 +243,10 @@ impl Service {
         &self,
         r: &Request,
         me: &Member,
-        code: &str,
+        find: &str,
         now: i64,
     ) -> Result<Response> {
-        let kind = format!("L#{}", tidy(code)?);
+        let kind = format!("L#{find}");
         let Some(row) = self.db.get(&kind, "-", now).await? else {
             return no(404, "no_code", NO_CODE);
         };
@@ -259,28 +260,26 @@ impl Service {
             );
         }
         let mut ops = vec![Op::Delete(kind, "-".into()), meta.next(&now)];
-        ops.extend(join(
-            &me.space,
-            row.read::<Link>()?.device,
-            approve.keyring.0,
-            false,
-        ));
+        let link: Link = row.read()?;
+        if let Some(p) = &approve.proof {
+            ops.push(proof(&me.space, &link.device, p));
+        }
+        ops.extend(join(&me.space, link.device, approve.keyring.0, false));
         self.all(ops).await?;
         Ok(Response::empty(201))
     }
 
     async fn keyring(&self, me: &Member, id: &str, now: i64) -> Result<Response> {
-        match self
-            .db
-            .get(&space(&me.space), &format!("keyring#{id}"), now)
-            .await?
-        {
-            Some(row) => Ok(Response::json(
-                200,
-                &Approve {
-                    keyring: Locked(row.raw),
-                },
-            )),
+        let get = |what| {
+            let key = format!("{what}#{id}");
+            async move { self.db.get(&space(&me.space), &key, now).await }
+        };
+        match get("keyring").await? {
+            Some(row) => {
+                let keyring = Locked(row.raw);
+                let proof = get("proof").await?.map(|row| Locked(row.raw));
+                Ok(Response::json(200, &Approve { keyring, proof }))
+            }
             None => no(403, "not_linked", NOT_SYNCING),
         }
     }
@@ -559,6 +558,11 @@ impl Service {
 
 fn keyring_row(id: &str, who: &str, keyring: Vec<u8>) -> Row {
     Row::new(space(id), format!("keyring#{who}"), &()).raw(keyring)
+}
+
+fn proof(id: &str, who: &Public, proof: &Locked) -> Op {
+    let row = Row::new(space(id), format!("proof#{}", who.id()), &());
+    Op::Put(row.raw(proof.0.clone()), When::Always)
 }
 
 /// A device, or the recovery code, becomes part of a space.

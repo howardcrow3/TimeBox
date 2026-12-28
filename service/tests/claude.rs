@@ -50,6 +50,7 @@ impl World {
         let new = NewSpace {
             keyring: Locked(w.ring.lock_to(&device).unwrap()),
             recovery_keyring: Locked(w.ring.lock_to(&back).unwrap()),
+            proof: Locked(vec![1]),
             device,
             recovery: back,
         };
@@ -137,8 +138,16 @@ impl World {
         }
         let asking: Asking = serde_json::from_slice(&got.body).unwrap();
         let keyring = Locked(self.ring.shared.lock_to(&asking.lockbox).unwrap());
-        self.mine("POST", &path, &json!(Approve { keyring }), now)
-            .await
+        self.mine(
+            "POST",
+            &path,
+            &json!(Approve {
+                keyring,
+                proof: None
+            }),
+            now,
+        )
+        .await
     }
 
     async fn finish(&self, cookie: &str, now: i64) -> Response {

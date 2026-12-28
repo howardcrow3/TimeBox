@@ -129,15 +129,60 @@ impl Public {
     pub fn id(&self) -> String {
         text::encode(&self.sign)
     }
+}
 
-    /// What a new device shows, so that another one can approve these exact keys.
-    pub fn code(&self) -> String {
-        let mut hash = Sha256::new();
-        hash.update(b"timebox link");
-        hash.update(self.sign);
-        hash.update(self.lockbox);
-        text::groups(&hash.finalize()[..10])
+/// What a new device shows and the person types on one that is in. The service never sees it, so it can
+/// neither pass off a device of its own as the new one, nor keys of its own as the person's.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct LinkCode([u8; 10]);
+
+impl LinkCode {
+    pub fn new() -> Self {
+        Self(random())
     }
+
+    pub fn code(&self) -> String {
+        text::groups(&self.0)
+    }
+
+    pub fn from_code(code: &str) -> Result<Self> {
+        let all = text::ungroup(code)?;
+        Ok(Self(all.try_into().map_err(|_| Error::Malformed)?))
+    }
+
+    /// What the service files it under.
+    pub fn find(&self) -> String {
+        text::encode(&*derive(&self.0, b"timebox link", "find"))
+    }
+
+    pub fn seal(&self, device: &Public) -> Vec<u8> {
+        lock(
+            &derive(&self.0, b"timebox link", "device"),
+            &about(device),
+            b"",
+        )
+    }
+
+    /// Whether the device that shows this code has these keys.
+    pub fn fits(&self, device: &Public, seal: &[u8]) -> bool {
+        let key = derive(&self.0, b"timebox link", "device");
+        open(&key, &about(device), seal).is_ok()
+    }
+
+    /// For [`Keyring::vouch`].
+    pub fn secret(&self) -> Zeroizing<[u8; 32]> {
+        derive(&self.0, b"timebox link", "keyring")
+    }
+}
+
+impl Default for LinkCode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn about(device: &Public) -> Vec<u8> {
+    [device.sign, device.lockbox].concat()
 }
 
 /// A device's own keys. `to_text` is for the system keychain only.
@@ -237,6 +282,11 @@ impl Recovery {
         let found = Self(*secret);
         let same = text::ungroup(&found.code())? == *all;
         same.then_some(found).ok_or(Error::Malformed)
+    }
+
+    /// For [`Keyring::vouch`].
+    pub fn secret(&self) -> Zeroizing<[u8; 32]> {
+        derive(&self.0, b"timebox recovery", "keyring")
     }
 
     pub fn device(&self) -> Device {
@@ -343,6 +393,20 @@ impl Keyring {
     pub fn renew(&mut self) {
         self.private.renew();
         self.shared.renew();
+    }
+
+    /// Proof, for someone who knows `secret` but none of the keys yet, that this is the person's keyring.
+    /// It is about the first keys, which never change, so it stays good when newer ones are added.
+    pub fn vouch(&self, secret: &[u8; 32]) -> Vec<u8> {
+        lock(secret, &self.first(), b"")
+    }
+
+    pub fn vouched(&self, secret: &[u8; 32], proof: &[u8]) -> Result<()> {
+        open(secret, &self.first(), proof).map(drop)
+    }
+
+    fn first(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new([self.private.0[0], self.shared.0[0]].concat())
     }
 
     /// For the system keychain only.

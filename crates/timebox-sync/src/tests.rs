@@ -101,8 +101,33 @@ fn codes_forgive_typing_but_not_mistakes() {
     assert!(Recovery::from_code("").is_err());
     assert!(Recovery::from_code("ééé").is_err());
 
-    let link = Device::new().public().code();
+    let link = LinkCode::new().code();
     assert_eq!(link.len(), 19);
-    assert_eq!(text::groups(&text::ungroup(&link).unwrap()), link);
-    assert_ne!(Device::new().public().code(), link);
+    let again = LinkCode::from_code(&link.to_lowercase()).unwrap();
+    assert_eq!(again.code(), link);
+    assert!(LinkCode::from_code(&link[..14]).is_err());
+}
+
+#[test]
+fn the_service_cannot_pass_off_keys_of_its_own() {
+    let (code, wrong) = (LinkCode::new(), LinkCode::new());
+    let (new, other) = (Device::new().public(), Device::new().public());
+    let seal = code.seal(&new);
+    assert!(code.fits(&new, &seal));
+    assert!(!code.fits(&other, &seal) && !wrong.fits(&new, &seal));
+
+    let mut ring = Keyring::default();
+    for secret in [code.secret(), Recovery::new().secret()] {
+        let proof = ring.vouch(&secret);
+        ring.renew();
+        assert!(ring.vouched(&secret, &proof).is_ok());
+        assert!(Keyring::default().vouched(&secret, &proof).is_err());
+        // An AI has the shared keys, and that is not enough.
+        let half = Keyring {
+            private: Keys::new(),
+            shared: ring.shared.clone(),
+        };
+        assert!(half.vouched(&secret, &proof).is_err());
+        assert!(ring.vouched(&wrong.secret(), &proof).is_err());
+    }
 }

@@ -8,7 +8,7 @@ use crate::wire::{
     Append, Appended, Approve, Asking, Changes, Connection, Copy, For, Link, Locked, Members,
     NewCopy, NewSpace, Problem, Remove, Zone, MOST_PART,
 };
-use crate::{text, Device, Error, Keyring, Public, Recovery, Result, Stream};
+use crate::{text, Device, Error, Keyring, LinkCode, Public, Recovery, Result, Stream};
 
 /// What came in for one stream.
 #[derive(Debug, Default)]
@@ -106,6 +106,7 @@ impl Client {
         let new = NewSpace {
             keyring: Locked(keyring.lock_to(&device)?),
             recovery_keyring: Locked(keyring.lock_to(&back)?),
+            proof: Locked(keyring.vouch(&recovery.secret())),
             device,
             recovery: back,
         };
@@ -114,36 +115,56 @@ impl Client {
     }
 
     /// Asks to be let in. The person types the code on a device that is in, within 10 minutes;
-    /// [`Client::keyring`] works from then on.
+    /// [`Client::linked`] works from then on. Nobody but the person may see the code.
     pub async fn ask_link(&self) -> Result<String> {
-        let device = self.device.public();
-        let code = device.code();
-        self.post("/v1/links", &Link { device }).await?;
-        Ok(code)
+        let (device, code) = (self.device.public(), LinkCode::new());
+        let link = Link {
+            find: code.find(),
+            seal: Locked(code.seal(&device)),
+            device,
+        };
+        self.post("/v1/links", &link).await?;
+        Ok(code.code())
+    }
+
+    /// The first keyring of a device that asked with `code`. Refused with 403 until the person has typed it.
+    pub async fn linked(&self, code: &str) -> Result<Keyring> {
+        self.proven(&LinkCode::from_code(code)?.secret()).await
+    }
+
+    async fn proven(&self, secret: &[u8; 32]) -> Result<Keyring> {
+        let got: Approve = self.get("/v1/keyring").await?;
+        let keyring = Keyring::unlock(&self.device, &got.keyring.0)?;
+        keyring.vouched(secret, &got.proof.ok_or(Error::Locked)?.0)?;
+        Ok(keyring)
     }
 
     /// Lets in the device that shows `code`. Gives back which one it was.
     pub async fn approve_link(&self, code: &str, keyring: &Keyring) -> Result<Public> {
-        let code = text::tidy(code)?;
-        let link: Link = self.get(&format!("/v1/links/{code}")).await?;
+        let code = LinkCode::from_code(code)?;
+        let path = format!("/v1/links/{}", code.find());
+        let link: Link = self.get(&path).await?;
         // The service could have answered with a device of its own.
-        if link.device.code() != code {
-            return Err(Error::Malformed);
+        if !code.fits(&link.device, &link.seal.0) {
+            return Err(Error::Locked);
         }
-        let keyring = Locked(keyring.lock_to(&link.device)?);
-        self.post(&format!("/v1/links/{code}"), &Approve { keyring })
-            .await?;
+        let approve = Approve {
+            keyring: Locked(keyring.lock_to(&link.device)?),
+            proof: Some(Locked(keyring.vouch(&code.secret()))),
+        };
+        self.post(&path, &approve).await?;
         Ok(link.device)
     }
 
     /// Lets this new device in with the recovery code alone.
     pub async fn recover(&self, code: &str) -> Result<Keyring> {
+        let recovery = Recovery::from_code(code)?;
         let back = Self {
             http: self.http.clone(),
             site: self.site.clone(),
-            device: Recovery::from_code(code)?.device(),
+            device: recovery.device(),
         };
-        let keyring = back.keyring().await?;
+        let keyring = back.proven(&recovery.secret()).await?;
         back.approve_link(&self.ask_link().await?, &keyring).await?;
         Ok(keyring)
     }
@@ -298,7 +319,15 @@ impl Client {
         let keyring = Locked(keyring.shared.lock_to(&asking.lockbox)?);
         let path = format!("/v1/asking/{}", text::tidy(code)?);
         Ok(serde_json::from_slice(
-            &self.post(&path, &Approve { keyring }).await?,
+            &self
+                .post(
+                    &path,
+                    &Approve {
+                        keyring,
+                        proof: None,
+                    },
+                )
+                .await?,
         )?)
     }
 
