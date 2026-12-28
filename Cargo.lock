@@ -6041,7 +6041,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-config",
  "aws-sdk-dynamodb",
@@ -6062,7 +6062,7 @@ dependencies = [
 
 [[package]]
 name = "timebox-sync"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
