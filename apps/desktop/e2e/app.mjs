@@ -182,6 +182,14 @@ try {
     await click('Fix the gate');
     await sees('#right', 'Draft a reply', true);
   });
+  await step('remembers that reminders are off', async () => {
+    await click('Connections');
+    await click('Remind me when a task is due');
+    await click('For you');
+    await click('Connections');
+    const on = await run(`return document.querySelector('.svc input').checked`);
+    assert.equal(on, false);
+  });
   await step('finds an update, offers it, and says so when it does not install', async () => {
     await click('Connections');
     await click('Check for updates');

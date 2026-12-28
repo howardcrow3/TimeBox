@@ -102,6 +102,12 @@ CREATE TABLE seen (
 INSERT INTO seen (service, reference, mark) SELECT service, reference, mark FROM items WHERE reference <> '';
 ALTER TABLE items DROP COLUMN mark;
 ",
+    "
+CREATE TABLE settings (
+  name TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) STRICT;
+",
 ];
 
 pub struct Store {
@@ -509,6 +515,25 @@ impl Store {
             self.conn
                 .execute("DELETE FROM steps WHERE id = ?1", [step])?,
         )
+    }
+
+    pub fn setting(&self, name: &str) -> Result<Option<String>> {
+        let found = self
+            .conn
+            .query_row("SELECT value FROM settings WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(found)
+    }
+
+    pub fn set_setting(&self, name: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (name, value) VALUES (?1, ?2)
+             ON CONFLICT DO UPDATE SET value = excluded.value",
+            [name, value],
+        )?;
+        Ok(())
     }
 
     pub fn lists(&self) -> Result<Vec<List>> {

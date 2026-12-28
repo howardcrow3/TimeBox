@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
-  import { type Account, type Ai, api } from './api';
+  import { type Account, type Ai, type Desk, api } from './api';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
   import { full } from './tasks';
@@ -17,6 +17,16 @@
   let version = $state('');
   let looked = $state('');
   let looking = $state(false);
+  /** Not on a phone. */
+  let desk = $state<Desk>();
+  let deskError = $state('');
+  void api.desk().then((d) => (desk = d), () => {});
+
+  async function set(work: Promise<void>) {
+    deskError = '';
+    await work.catch((e) => (deskError = `That did not work: ${e}`));
+    desk = await api.desk();
+  }
   void getVersion().then((v) => (version = v));
 
   async function look() {
@@ -99,7 +109,7 @@
           <div class="svc"><Medallion icon="envelope" hue={8} big /><div><b>Gmail</b>Emails you star become tasks, with the whole conversation</div></div>
         {/if}
         {#if available}
-          <p class="fine">TimeBox asks for read-only access: it can't send, change or delete anything, and you can remove access at any time in your Google account.</p>
+          <p class="fine">TimeBox asks only to read your mail. It asks again before the first time it sends a reply for you, and it never changes or deletes an email. You can remove access at any time in your Google account.</p>
           {#if !accounts.length}
             <p class="fine"><b>Google will say it has not verified TimeBox yet.</b> It is safe to continue. On that screen, click “Advanced”, then “Go to TimeBox (unsafe)”.</p>
           {/if}
@@ -149,6 +159,14 @@
         {/if}
         <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats and projects add tasks and read your replies</div><span class="chip">Not built yet</span></div>
       </section>
+      {#if desk}
+        <section class="panel">
+          <h2>This computer</h2>
+          <label class="svc"><input type="checkbox" checked={desk.reminders} onchange={(e) => set(api.setReminders(e.currentTarget.checked))} /><span><b>Remind me when a task is due</b>At its time, or at 8 in the morning when it has none. TimeBox keeps running after you close its window, so it can.</span></label>
+          <label class="svc"><input type="checkbox" checked={desk.login} onchange={(e) => set(api.setLogin(e.currentTarget.checked))} /><span><b>Start TimeBox when I log in</b>It starts without opening its window.</span></label>
+          {#if deskError}<p class="fine late" role="alert">{deskError}</p>{/if}
+        </section>
+      {/if}
     </div>
     <div class="fine about">
       <span>TimeBox {version}{import.meta.env.VITE_BUILD ? `, test build ${import.meta.env.VITE_BUILD}` : ''}</span>

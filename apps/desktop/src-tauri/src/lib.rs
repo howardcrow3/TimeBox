@@ -1,5 +1,7 @@
 //! The app window and the commands its screens call. All the rules live in `timebox-core`.
 mod ai;
+#[cfg(desktop)]
+mod desk;
 mod mail;
 mod secrets;
 #[cfg(desktop)]
@@ -119,11 +121,13 @@ pub fn run() {
     #[cfg(desktop)]
     let app = app
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            desk::show(app);
         }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![desk::HIDDEN]),
+        ))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
     app.plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -131,8 +135,13 @@ pub fn run() {
             app.manage(ai::open(app)?);
             app.manage(mail::Mail::default());
             mail::start(app.handle());
+            #[cfg(any(windows, target_os = "macos"))]
+            desk::stay(app)?;
             #[cfg(desktop)]
-            updates::start(app.handle());
+            {
+                desk::start(app.handle());
+                updates::start(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -167,12 +176,25 @@ pub fn run() {
             ai::draft_reply,
             ai::save_draft,
             #[cfg(desktop)]
+            desk::desk,
+            #[cfg(desktop)]
+            desk::set_reminders,
+            #[cfg(desktop)]
+            desk::set_login,
+            #[cfg(desktop)]
             updates::pending_update,
             #[cfg(desktop)]
             updates::check_update,
             #[cfg(desktop)]
             updates::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("TimeBox could not start");
+        .build(tauri::generate_context!())
+        .expect("TimeBox could not start")
+        .run(|_app, _event| {
+            // Its icon in the Dock was clicked while the window was closed.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                desk::show(_app);
+            }
+        });
 }

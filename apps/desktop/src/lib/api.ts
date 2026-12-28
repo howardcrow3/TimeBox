@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string; imported: boolean };
 export type Ai = { unavailable: string; on: boolean; here: boolean; getting: boolean; gotBytes: number; sizeBytes: number; problem: string };
 export type Recipients = { to: { name: string; address: string }[]; from: string; allowed: boolean };
+/** What TimeBox does on a computer while its window is closed. */
+export type Desk = { reminders: boolean; login: boolean };
 export type Update = { version: string };
 export type Repeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
 export type Step = { id: string; title: string; done: boolean };
@@ -65,6 +67,9 @@ export const api = {
   allowSending: (id: string) => invoke<void>('allow_sending', { id }),
   sendReply: (id: string, to: string[]) => invoke<Item>('send_reply', { id, to }),
   saveDraft: (id: string, body: string) => invoke<void>('save_draft', { id, body }),
+  desk: () => invoke<Desk>('desk'),
+  setReminders: (on: boolean) => invoke<void>('set_reminders', { on }),
+  setLogin: (on: boolean) => invoke<void>('set_login', { on }),
   pendingUpdate: () => invoke<Update | null>('pending_update'),
   checkUpdate: () => invoke<Update | null>('check_update'),
   installUpdate: () => invoke<void>('install_update'),

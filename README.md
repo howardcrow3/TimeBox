@@ -10,7 +10,7 @@ A to-do app for everything that needs its owner. It works on its own with tasks 
 Tauri 2, a Rust core and Svelte 5, like the other Turtlebox apps.
 
 - `crates/timebox-core`: tasks, history, lists, steps, repeats and the SQLite database. No screens and no network.
-- `crates/timebox-google`: Google sign-in and read-only Gmail. Starred conversations become tasks.
+- `crates/timebox-google`: Google sign-in and Gmail. Starred conversations become tasks, and replies are sent from them.
 - `crates/timebox-ai`: the local model Turtlebox apps share (`docs/SHARED_MODELS.md` in the ceevee repository). It looks for tasks in new mail and drafts replies, on this computer only. The engine is behind the `llama` feature, which needs cmake and clang: `npm run tauri dev -- --features llama`.
 - `apps/desktop/src-tauri`: the window and the commands the screens call. The same code builds for iOS.
 - `apps/desktop/src`: the screens. `lib/tasks.ts` decides what shows where.
