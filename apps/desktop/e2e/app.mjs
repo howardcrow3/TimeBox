@@ -9,7 +9,7 @@ import path from 'node:path';
 const app = path.resolve('../../target/debug/timebox-desktop');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'timebox-e2e-'));
 const shots = process.env.SHOTS;
-const PORT = 4455;
+const PORT = Number(process.env.PORT || 4455);
 const driver = spawn('WebKitWebDriver', [`--port=${PORT}`], {
   env: { ...process.env, XDG_DATA_HOME: data, TAURI_WEBVIEW_AUTOMATION: 'true' }, stdio: 'inherit',
 });
@@ -158,6 +158,20 @@ try {
     await click('Fix the gate');
     await sees('.row.on', '1 of 2 steps');
     await sees('.talk', 'The left hinge is the broken one');
+  });
+  await step('offers Gmail sign-in only when this build can do it, and it can be cancelled', async () => {
+    await click('Connections');
+    await sees('#conns', 'Emails you star become tasks');
+    await shot('connections');
+    if (process.env.TIMEBOX_GOOGLE_CLIENT_ID) {
+      await click('Sign in with Google');
+      await sees('#conns', 'Waiting for Google');
+      await click('Cancel');
+      await sees('#conns', 'Waiting for Google', true);
+      await sees('#conns', 'Sign in with Google');
+    } else await sees('#conns', "can't sign in to Google yet");
+    await click('For you');
+    await click('Fix the gate');
   });
   await step('fits a phone-sized window', async () => {
     await call('POST', `${at}/window/rect`, { width: 400, height: 800 });

@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
-  import { api, type Entry, type Item, type List } from './lib/api';
+  import { api, type Account, type Entry, type Item, type List } from './lib/api';
   import Connections from './lib/Connections.svelte';
   import Icon from './lib/Icon.svelte';
   import Medallion from './lib/Medallion.svelte';
@@ -8,6 +9,7 @@
   import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, look, origin, shown, soon, sources } from './lib/tasks';
 
   let items = $state<Item[]>([]);
+  let accounts = $state<Account[]>([]);
   let lists = $state<List[]>([]);
   let naming = $state(false);
   let listName = $state('');
@@ -38,7 +40,7 @@
     VIEWS.find((v) => v[0] === view)?.[1] ?? from.find((s) => `from:${s[0]}` === view)?.[1] ?? lists.find((l) => `list:${l.id}` === view)?.name ?? 'Tasks',
   );
   // Nothing can be handed off until something is connected.
-  const views = $derived(VIEWS.filter(([k]) => k !== 'working' || from.length || items.some((i) => i.state === 'working')));
+  const views = $derived(VIEWS.filter(([k]) => k !== 'working' || accounts.length || items.some((i) => i.state === 'working')));
   const parts = $derived(GROUPS.map((_, g) => list.filter((i) => group(i, now) === g)));
   const place = (i: Item) => lists.find((l) => l.id === i.list && `list:${l.id}` !== view)?.name ?? (i.kind === 'own' ? '' : origin(i));
   const grouped = $derived(view === 'you' && !search.trim());
@@ -56,7 +58,7 @@
   }
 
   async function reload() {
-    [items, lists] = await Promise.all([api.items(), api.lists()]);
+    [items, lists, accounts] = await Promise.all([api.items(), api.lists(), api.accounts()]);
     now = Date.now();
     if (selected) history = await api.history(selected);
   }
@@ -182,6 +184,8 @@
     }
   }
   void start();
+  // Mail is read in the background; this says when there may be something new.
+  void listen('changed', () => reload().catch(() => {}));
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(t);
@@ -234,7 +238,7 @@
   </aside>
 
   {#if view === 'connections'}
-    <Connections />
+    <Connections {accounts} {now} {change} />
   {:else}
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">

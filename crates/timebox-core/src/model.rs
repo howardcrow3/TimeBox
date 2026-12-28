@@ -88,6 +88,19 @@ pub struct List {
     pub name: String,
 }
 
+/// A mailbox or other service the person signed in to. Its password or token is in the system
+/// keychain, never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub service: String,
+    pub address: String,
+    /// When it was last read without a problem.
+    pub checked_at: Option<i64>,
+    pub problem: String,
+}
+
 /// Everything the person can change about a task in one go.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

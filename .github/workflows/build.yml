@@ -33,6 +33,8 @@ jobs:
       - run: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
       - run: npm run tauri build -- --debug --no-bundle
       - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run e2e
+        # A made-up client: enough to try the button and cancel, never to sign in.
+        env: { TIMEBOX_GOOGLE_CLIENT_ID: test }
 
   desktop:
     strategy:
@@ -54,6 +56,9 @@ jobs:
         env:
           # Signs the Mac app for this computer only, which Apple silicon needs before it runs anything.
           APPLE_SIGNING_IDENTITY: "-"
+          # Without these the build works, but has no Google sign-in button.
+          TIMEBOX_GOOGLE_CLIENT_ID: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_ID }}
+          TIMEBOX_GOOGLE_CLIENT_SECRET: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_SECRET }}
       - uses: actions/upload-artifact@v4
         with: { name: "TimeBox-${{ matrix.name }}", path: "${{ matrix.files }}", retention-days: 14, if-no-files-found: error }
 

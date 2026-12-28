@@ -4,6 +4,7 @@ export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name:
 export type Repeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
 export type Step = { id: string; title: string; done: boolean };
 export type List = { id: string; name: string };
+export type Account = { id: string; service: string; address: string; checkedAt: number | null; problem: string };
 export type Edit = Pick<Item, 'title' | 'priority' | 'due' | 'allDay' | 'repeat' | 'list'>;
 export type Item = {
   id: string;
@@ -46,5 +47,11 @@ export const api = {
   lists: () => invoke<List[]>('lists'),
   addList: (name: string) => invoke<List>('add_list', { name }),
   removeList: (id: string) => invoke<void>('delete_list', { id }),
+  googleAvailable: () => invoke<boolean>('google_available'),
+  accounts: () => invoke<Account[]>('accounts'),
+  connectGoogle: () => invoke<void>('connect_google'),
+  cancelGoogle: () => invoke<void>('cancel_google'),
+  disconnect: (id: string) => invoke<void>('disconnect', { id }),
+  checkMail: () => invoke<void>('check_mail'),
   snooze: (id: string, until: number | null) => invoke<void>('snooze', { id, until }),
 };

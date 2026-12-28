@@ -1,0 +1,24 @@
+[package]
+name = "timebox-google"
+description = "Sign in with Google, and turn starred Gmail conversations into tasks. Read-only."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+mail-parser = "0.11"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+timebox-core = { path = "../timebox-core" }
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

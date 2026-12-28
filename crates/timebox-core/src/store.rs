@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::{repeat, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who};
+use crate::{repeat, Account, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -21,7 +21,8 @@ pub enum StoreError {
 type Result<T> = std::result::Result<T, StoreError>;
 
 /// Each entry brings the database from one version to the next. Only ever add to the end.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE lists (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -72,7 +73,22 @@ CREATE TABLE entries (
   text TEXT NOT NULL
 ) STRICT;
 CREATE INDEX entries_by_item ON entries (item_id, at);
-"];
+",
+    "
+ALTER TABLE items ADD COLUMN mark TEXT NOT NULL DEFAULT '';
+ALTER TABLE entries ADD COLUMN reference TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX one_entry_per_reference ON entries (item_id, reference) WHERE reference <> '';
+CREATE TABLE accounts (
+  id TEXT PRIMARY KEY,
+  service TEXT NOT NULL,
+  address TEXT NOT NULL,
+  added_at INTEGER NOT NULL,
+  checked_at INTEGER,
+  problem TEXT NOT NULL DEFAULT '',
+  UNIQUE (service, address)
+) STRICT;
+",
+];
 
 pub struct Store {
     conn: Connection,
@@ -155,8 +171,8 @@ impl Store {
     }
 
     /// Adds a task. A connector that gives a service and reference already in the list gets the
-    /// existing task brought up to date instead, so checking twice never makes two tasks. An update
-    /// does not reopen a finished task; [`Store::reopen`] does that.
+    /// existing task brought up to date instead, so checking twice never makes two tasks. What the
+    /// person may have set (star, date, done) is left as it is.
     pub fn put(&self, new: &NewItem) -> Result<Item> {
         let title = new.title.trim();
         if title.is_empty() {
@@ -169,8 +185,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', ?11, ?12, ?13, ?14, ?15, ?15)
              ON CONFLICT (service, reference) WHERE reference <> '' DO UPDATE SET
                title = excluded.title, ask = excluded.ask, project = excluded.project, sender = excluded.sender,
-               url = excluded.url, icon = excluded.icon, priority = excluded.priority, due = excluded.due,
-               options = excluded.options, draft = excluded.draft, activity_at = excluded.activity_at
+               url = excluded.url, icon = excluded.icon, options = excluded.options, draft = excluded.draft
              RETURNING id",
             params![
                 new_id(),
@@ -192,6 +207,101 @@ impl Store {
             |r| r.get(0),
         )?;
         self.item(&id)
+    }
+
+    /// Adds a line a connector read somewhere else, once. True when it was not there before.
+    pub fn import_entry(
+        &self,
+        id: &str,
+        reference: &str,
+        at: i64,
+        who: Who,
+        name: &str,
+        text: &str,
+    ) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        // The task is as recent as its newest line, not as the moment it was read.
+        let first: bool = tx.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM entries WHERE item_id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        let new = tx.execute(
+            "INSERT INTO entries (id, item_id, at, who, name, text, reference) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (item_id, reference) WHERE reference <> '' DO NOTHING",
+            params![new_id(), id, at, who.as_str(), name, text, reference],
+        )? > 0;
+        if new {
+            tx.execute(
+                "UPDATE items SET activity_at = CASE WHEN ?3 THEN ?2 ELSE MAX(activity_at, ?2) END WHERE id = ?1",
+                params![id, at, first],
+            )?;
+        }
+        tx.commit()?;
+        Ok(new)
+    }
+
+    /// Remembers which version of its source a task was made from.
+    pub fn set_mark(&self, id: &str, mark: &str) -> Result<()> {
+        self.change("UPDATE items SET mark = ?2 WHERE id = ?1", id, mark)
+    }
+
+    /// The marks of a service's tasks whose reference starts with `prefix`, by the rest of it.
+    pub fn marks(&self, service: &str, prefix: &str) -> Result<HashMap<String, String>> {
+        let mut q = self
+            .conn
+            .prepare("SELECT reference, mark FROM items WHERE service = ?1")?;
+        let rows = q.query_map([service], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (reference, mark) = row?;
+            if let Some(rest) = reference.strip_prefix(prefix) {
+                out.insert(rest.to_string(), mark);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn accounts(&self) -> Result<Vec<Account>> {
+        let mut q = self.conn.prepare(
+            "SELECT id, service, address, checked_at, problem FROM accounts ORDER BY added_at, rowid",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok(Account {
+                id: r.get(0)?,
+                service: r.get(1)?,
+                address: r.get(2)?,
+                checked_at: r.get(3)?,
+                problem: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Signing in to the same address again keeps its account and clears its problem.
+    pub fn add_account(&self, service: &str, address: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO accounts (id, service, address, added_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (service, address) DO UPDATE SET problem = ''",
+            params![new_id(), service, address, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Records how a check went. An empty `problem` means it worked.
+    pub fn checked(&self, account: &str, problem: &str) -> Result<()> {
+        self.one(self.conn.execute(
+            "UPDATE accounts SET problem = ?2, checked_at = CASE WHEN ?2 = '' THEN ?3 ELSE checked_at END WHERE id = ?1",
+            params![account, problem, now()],
+        )?)
+    }
+
+    /// The tasks that came from it stay.
+    pub fn delete_account(&self, account: &str) -> Result<()> {
+        self.one(
+            self.conn
+                .execute("DELETE FROM accounts WHERE id = ?1", [account])?,
+        )
     }
 
     pub fn add_entry(&self, id: &str, who: Who, name: &str, text: &str) -> Result<()> {

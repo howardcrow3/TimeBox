@@ -1,4 +1,7 @@
 //! The app window and the commands its screens call. All the rules live in `timebox-core`.
+mod mail;
+mod secrets;
+
 use std::sync::{Mutex, MutexGuard};
 
 use tauri::{Manager, State};
@@ -120,6 +123,8 @@ pub fn run() {
     app.plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.manage(Tasks(open(app)));
+            app.manage(mail::Mail::default());
+            mail::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -137,7 +142,13 @@ pub fn run() {
             delete_step,
             lists,
             add_list,
-            delete_list
+            delete_list,
+            mail::google_available,
+            mail::connect_google,
+            mail::cancel_google,
+            mail::accounts,
+            mail::disconnect,
+            mail::check_mail
         ])
         .run(tauri::generate_context!())
         .expect("TimeBox could not start");
