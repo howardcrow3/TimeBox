@@ -109,6 +109,7 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
       - run: npm ci
       - run: npm run tauri ios init
+      - run: cp src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
       - run: npm run tauri ios build -- --debug --target aarch64-sim
       - name: Open it on a simulated iPhone and take a picture
         run: |
