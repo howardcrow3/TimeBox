@@ -185,7 +185,6 @@ pub fn run() {
             delete_list,
             share,
             trial::trial,
-            #[cfg(desktop)]
             trial::export,
             sync::sync_status,
             sync::sync_start,

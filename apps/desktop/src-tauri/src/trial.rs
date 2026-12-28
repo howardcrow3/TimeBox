@@ -1,7 +1,5 @@
 //! The free trial's start is also kept in the keychain, so that a new database does not start it again.
-use tauri::State;
-#[cfg(desktop)]
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 use timebox_core::Trial;
 
 use crate::{secrets, text, Answer, Tasks};
@@ -23,16 +21,20 @@ pub fn trial(tasks: State<Tasks>) -> Answer<Trial> {
     tasks.store()?.trial(None).map_err(text)
 }
 
-/// Writes every task to the Downloads folder, shows the file there and gives back its name.
-#[cfg(desktop)]
+/// Writes every task to a new file and says where it is. A phone has no Downloads folder, but shows
+/// the app's own one in Files (`Info.ios.plist`).
 #[tauri::command]
 pub fn export(app: AppHandle, tasks: State<Tasks>) -> Answer<String> {
     use std::io::Write;
-    use tauri_plugin_opener::OpenerExt;
 
     let table = tasks.store()?.export().map_err(text)?;
     let paths = app.path();
-    let dir = paths.download_dir().or_else(|_| paths.home_dir());
+    let (dir, place) = if cfg!(mobile) {
+        (paths.document_dir(), "in the Files app, under TimeBox,")
+    } else {
+        let dir = paths.download_dir().or_else(|_| paths.home_dir());
+        (dir, "in your Downloads folder")
+    };
     let dir = dir.map_err(|e| e.to_string())?;
     let day = chrono::Local::now().format("%Y-%m-%d");
     for n in 1.. {
@@ -46,8 +48,9 @@ pub fn export(app: AppHandle, tasks: State<Tasks>) -> Answer<String> {
         match std::fs::File::create_new(&path) {
             Ok(mut f) => {
                 f.write_all(table.as_bytes()).map_err(|e| e.to_string())?;
-                let _ = app.opener().reveal_item_in_dir(&path);
-                return Ok(name);
+                #[cfg(desktop)]
+                let _ = tauri_plugin_opener::OpenerExt::opener(&app).reveal_item_in_dir(&path);
+                return Ok(format!("Saved {place} as “{name}”."));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => {

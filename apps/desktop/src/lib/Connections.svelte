@@ -53,7 +53,7 @@
     exporting = true;
     exported = '';
     try {
-      exported = `Saved in your Downloads folder as “${await api.export()}”.`;
+      exported = await api.export();
     } catch (e) {
       exported = String(e);
     }
@@ -146,11 +146,9 @@
       {#if trial.ended}<div><b>Your 14-day trial has ended</b>TimeBox is view only: you can still look at everything and export it. New email is not read.</div>
       {:else}<div><b>{trial.daysLeft} {trial.daysLeft === 1 ? 'day' : 'days'} left in your free trial</b>Everything is included.</div>{/if}
     </div>
-    {#if desk}
       <p class="fine">Export saves every task, with its history, as a table that opens in Excel, Numbers or Google Sheets.</p>
       <div class="acts"><button class="btn" disabled={exporting} onclick={save}>{exporting ? 'Exporting…' : 'Export my tasks'}</button></div>
       {#if exported}<p class="fine" role="status">{exported}</p>{/if}
-    {/if}
   </section>
 {/snippet}
 
@@ -212,6 +210,7 @@
       {#if trial && trial.daysLeft > 3}{@render standing(trial)}{/if}
       </div>
       <div>
+      {#if desk}
       <section class="panel">
         <h2>AI services</h2>
         {#if ai}{@render model(ai, 'sparkle', 40, 'On this computer', 'Finds things to do in new email and drafts replies. Your email is never sent anywhere for this.', accounts.length ? 'It looks through the last week of your inbox, then through each new email.' : 'Connect a mailbox and it will look for things to do there.', api.aiTurnOn, api.aiStop, api.aiTurnOff)}{/if}
@@ -225,9 +224,8 @@
             {#if claude.command}<button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied. Paste it in a terminal' : 'Copy the command for Claude Code'}</button>{/if}
           </div>
           {#if claudeSays}<p class="fine" role="status">{claudeSays}</p>{/if}
-        {:else}<p class="fine">Not on a phone yet.</p>{/if}
+        {/if}
       </section>
-      {#if desk}
         <section class="panel">
           <h2>This computer</h2>
           <label class="svc"><input type="checkbox" checked={desk.reminders} onchange={(e) => set(api.setReminders(e.currentTarget.checked))} /><span><b>Remind me when a task is due</b>At its time, or at 8 in the morning when it has none. TimeBox keeps running after you close its window, so it can.</span></label>

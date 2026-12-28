@@ -4,7 +4,7 @@ name: Build
 
 on:
   push:
-    paths-ignore: ["app/**", "agent/**", "**.md", ".github/workflows/update-test.yml"]
+    paths-ignore: ["app/**", "agent/**", "**.md", ".github/workflows/update-test.yml", ".github/workflows/testflight.yml"]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -185,13 +185,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
       - run: npm ci
-      - run: npm run tauri ios init
-      - run: cp src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+      - run: src-tauri/ios/prepare.sh
       - run: npm run tauri ios build -- --debug --target aarch64-sim
       - name: Open it on a simulated iPhone and take a picture
         run: |
           app=$(find src-tauri/gen/apple/build ~/Library/Developer/Xcode/DerivedData -name 'TimeBox.app' -type d | head -1)
           test -n "$app"
+          test -f "$app/PrivacyInfo.xcprivacy"
+          plutil -extract UIFileSharingEnabled raw "$app/Info.plist" | grep true
           phone=$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0)).devices;console.log(Object.values(d).flat().filter(p=>p.name.startsWith("iPhone")).pop().udid)')
           xcrun simctl boot "$phone" && xcrun simctl bootstatus "$phone" -b
           xcrun simctl install "$phone" "$app"

@@ -61,7 +61,7 @@ export const api = {
   removeStep: (step: string) => invoke<void>('delete_step', { step }),
   share: (id: string, on: boolean) => invoke<void>('share', { id, on }),
   trial: () => invoke<Trial>('trial'),
-  /** Gives back the name of the file in Downloads. Not on a phone. */
+  /** Says where the file is. */
   export: () => invoke<string>('export'),
   syncStatus: () => invoke<Sync>('sync_status'),
   syncStart: () => invoke<string>('sync_start'),

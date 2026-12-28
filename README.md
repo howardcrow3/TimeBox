@@ -34,6 +34,8 @@ Repository secrets it uses, with the same values as CeeVee's (`docs/RELEASE_SETU
 - `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET`, and the variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`: optional. Without them the Windows installer is unsigned and Windows warns about it.
 - `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`: optional. Without them macOS warns when TimeBox is first opened.
 
+The **TestFlight** workflow, run by hand, builds the iPhone app and sends it to App Store Connect. It needs `APPLE_TEAM_ID`, `APPLE_API_ISSUER`, `APPLE_API_KEY` (the key's ID) and `APPLE_API_KEY_P8` (the text of the key file).
+
 The **Check release secrets** workflow, also run by hand, tries each of them on a throwaway file.
 
 Copies look at `dl.turtlebox.studio/timebox/` first and at GitHub when nothing is there. Releases go to both. The first is written with an AWS role that can only change `timebox/`. GitHub only works while this repository is public.

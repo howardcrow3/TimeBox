@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>TimeBox listens after you press the microphone button, until you press it again. It turns what you say into text on this Mac.</string>
+  <string>TimeBox listens after you press the microphone button, until you press it again. It turns what you say into text on this device.</string>
 </dict>
 </plist>

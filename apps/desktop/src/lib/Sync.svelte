@@ -67,7 +67,7 @@
   <h2>Your devices</h2>
   <div class="svc">
     <Medallion icon="arrows-clockwise" hue={200} big />
-    <div><b>Sync</b>The same tasks on all your computers</div>
+    <div><b>Sync</b>The same tasks on all your devices</div>
     {#if sync.problem}<span class="chip warn">Problem</span>{:else if sync.on}<span class="chip ok">On</span>{/if}
   </div>
   {#if recovery}
@@ -85,7 +85,7 @@
           <span>Remove {d.name}? It keeps the tasks it has now and gets nothing new.</span>
           <button class="btn" disabled={!!busy} onclick={() => during('Removing…', () => api.syncRemove(d.id))}>{busy || 'Remove'}</button><button class="btn" onclick={() => go('')}>Keep it</button>
         {:else}
-          <span><b>{d.name}</b>{d.here ? ', this computer' : `, since ${full(d.since, now).replace('Today', 'today')}`}</span>
+          <span><b>{d.name}</b>{d.here ? ', this device' : `, since ${full(d.since, now).replace('Today', 'today')}`}</span>
           {#if !d.here}<button class="btn" aria-label="Remove {d.name}" onclick={() => { go(''); removing = d.id; }}>Remove</button>{/if}
         {/if}
       </div>
@@ -95,7 +95,7 @@
       {@render ask('Code from the other device', 'Add it', 'XXXX-XXXX-XXXX-XXXX')}
     {:else if at === 'leave' || at === 'end'}
       <div class="acts">
-        <span>{devices.length < 2 || at === 'end' ? `Turn sync off ${devices.length < 2 ? '' : 'on every device '}and delete everything the sync service has? Your tasks stay on ${devices.length < 2 ? 'this computer' : 'each device'}, and your recovery code stops working.` : 'Turn sync off on this computer? Its tasks stay here. Your other devices go on without it.'}</span>
+        <span>{devices.length < 2 || at === 'end' ? `Turn sync off ${devices.length < 2 ? '' : 'on every device '}and delete everything the sync service has? Your tasks stay on ${devices.length < 2 ? 'this device' : 'each device'}, and your recovery code stops working.` : 'Turn sync off on this device? Its tasks stay here. Your other devices go on without it.'}</span>
         <button class="btn" disabled={!!busy} onclick={() => during('Turning off…', at === 'end' ? api.syncEnd : api.syncLeave)}>{busy || 'Turn off'}</button><button class="btn" onclick={() => go('')}>Keep it on</button>
       </div>
     {:else}
@@ -114,7 +114,7 @@
     <p class="fine">Type the recovery code you saved when you turned sync on.</p>
     {@render ask('Recovery code', 'Get my tasks', 'XXXX-XXXX-…')}
   {:else}
-    <p class="fine">Your tasks are locked on this computer before they are sent, so only your devices can read them. What your emails say is never sent.</p>
+    <p class="fine">Your tasks are locked on this device before they are sent, so only your devices can read them. What your emails say is never sent.</p>
     <div class="acts">
       <button class="btn" disabled={!!busy} onclick={start}>{busy || 'Turn on sync'}</button>
       <button class="btn" disabled={!!busy} onclick={() => during('Getting a code…', api.syncAsk)}>Link to my other device</button>
