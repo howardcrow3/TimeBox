@@ -11,8 +11,8 @@ Never paste a secret into a chat, an issue or a file in this repository. It is p
 | 3. First release | TimeBox 0.1.1 | After part 2 |
 | 4. Google | Sending mail, then sign-in for people other than you | Client ID and secret are in place |
 | 5. iPhone | TimeBox on your phone through TestFlight | Can start now. The build for it is not written yet |
-| 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | Optional while this repository is public |
-| 7. Sync service | The same tasks on every device | Not built. Needs your go-ahead |
+| 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | Set up on AWS. Three variables to add |
+| 7. Sync service | The same tasks on every device | Being designed |
 
 ## 1. Signing values
 
@@ -134,19 +134,23 @@ You can do these steps now. The workflow that sends TimeBox to TestFlight is sti
 
 Gmail sign-in on the phone needs its own Google client: in the Google Cloud console, Clients, Create client, type **iOS**, bundle ID `studio.turtlebox.timebox`. It has no secret. Wait with this until sign-in on the phone is being built.
 
-## 6. Downloads at dl.turtlebox.studio (optional)
+## 6. Downloads at dl.turtlebox.studio
 
-Updates come from this repository's GitHub releases until this is done. That works only while the repository is public, so do this part **before making it private**.
+The AWS side was set up on Dec 28, 2026: a role that lets this repository's releases write to the `timebox/` folder at dl.turtlebox.studio, and nowhere else. To turn it on, add three more repository variables, in the same place as the Azure ones:
 
-The storage and address already exist for the other apps, but TimeBox has no permission to write there. It takes:
+| Variable | Value |
+|---|---|
+| `AWS_ROLE_ARN` | `arn:aws:iam::022621302198:role/turtlebox-downloads-timebox` |
+| `AWS_REGION` | `us-east-1` |
+| `DOWNLOAD_BUCKET` | `ceevee-updates-bucket-uuechmdsl0os` |
 
-1. A change to `infra/ceevee-updates/template.yaml` in the highturtle repository that adds a TimeBox role, like Golden's, limited to the `timebox/` folder. Claude can prepare it.
-2. Your go-ahead, because the next step changes AWS. Then run the highturtle workflow that sets up download hosting (`ceevee-update-hosting-setup.yml`).
-3. Three repository variables here, from that run's summary: `AWS_ROLE_ARN` (TimeBox's role), `AWS_REGION` (`us-east-1`) and `DOWNLOAD_BUCKET`.
+Without them, updates come from this repository's GitHub releases. That works only while the repository is public, so have at least one release out this way **before making it private**.
+
+The role trusts releases from the current default branch and from `main`. If the default branch is ever renamed to something else, change `TimeBoxBranch` in `infra/ceevee-updates/template.yaml` in the highturtle repository and run its download hosting workflow again.
 
 ## 7. Sync service
 
-Keeping tasks the same on every device, and letting Claude chats add tasks, needs a small service that is always online. The plan is to run it on your AWS account. Nothing has been set up, and nothing will be without your go-ahead.
+Keeping tasks the same on every device, and letting Claude chats add tasks, needs a small service that is always online. The plan is to run it on your AWS account. You agreed to it on Dec 28. It is being designed, with a monthly cost to look at first, and nothing has been set up yet.
 
 ## Dates to remember
 
