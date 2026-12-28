@@ -102,9 +102,9 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT || 'https://eus.codesigning.azure.net' }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT || 'HighTurtle' }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE || 'TurtlePersonal' }}
           # Without these the build works, but has no Google sign-in button.
           TIMEBOX_GOOGLE_CLIENT_ID: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_ID }}
           TIMEBOX_GOOGLE_CLIENT_SECRET: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_SECRET }}

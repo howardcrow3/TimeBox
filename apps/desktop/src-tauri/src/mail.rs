@@ -213,6 +213,11 @@ async fn read(tasks: &Tasks, a: &Account, look: bool) -> Answer<Vec<Conversation
         }
         for c in found {
             let reference = timebox_google::reference(&a.address, &c.id);
+            // Deleted on another device before it was ever read on this one.
+            if !seen.contains_key(&c.id) && store.was_deleted(SERVICE, &reference).map_err(text)? {
+                store.set_mark(SERVICE, &reference, &c.mark).map_err(text)?;
+                continue;
+            }
             let known = store.made_from(SERVICE, &reference).map_err(text)?;
             if query == STARRED || known.is_some() {
                 timebox_google::save(&store, &a.address, &c, None).map_err(text)?;

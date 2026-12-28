@@ -1,31 +1,21 @@
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone, Weekday};
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 
-use crate::Repeat;
+use crate::{Repeat, Zone};
 
-fn local(ms: i64) -> Option<DateTime<Local>> {
-    Local.timestamp_millis_opt(ms).single()
-}
-
-pub fn day_of_month(due: i64) -> Option<u32> {
-    local(due).map(|d| d.day())
+pub fn day_of_month(zone: Zone, due: i64) -> Option<u32> {
+    zone.clock(due).map(|d| d.day())
 }
 
 /// The next time a task is due: the first one after both the last due time and now, so a task
 /// finished late does not come back already overdue. The clock time stays the same.
-pub fn next(every: Repeat, due: i64, day: Option<u32>, now: i64) -> Option<i64> {
-    let at = local(due)?;
-    let mut date = at.date_naive();
+pub fn next(zone: Zone, every: Repeat, due: i64, day: Option<u32>, now: i64) -> Option<i64> {
+    let at = zone.clock(due)?;
+    let mut date = at.date();
     loop {
         date = after(every, date, day.unwrap_or(at.day()))?;
-        // A time that a clock change skips that day moves one hour on.
-        let naive = date.and_time(at.time());
-        let next = Local.from_local_datetime(&naive).earliest().or_else(|| {
-            Local
-                .from_local_datetime(&(naive + chrono::Duration::hours(1)))
-                .earliest()
-        })?;
-        if next.timestamp_millis() > now {
-            return Some(next.timestamp_millis());
+        let next = zone.at(date.and_time(at.time()))?;
+        if next > now {
+            return Some(next);
         }
     }
 }
@@ -65,6 +55,7 @@ fn in_month(year: i32, month: u32, day: u32) -> Option<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{Local, TimeZone};
 
     fn at(y: i32, m: u32, d: u32) -> i64 {
         Local
@@ -83,7 +74,11 @@ mod tests {
             (Repeat::Monthly, at(2026, 2, 28)),
             (Repeat::Yearly, at(2027, 1, 30)),
         ] {
-            assert_eq!(next(every, t, Some(30), t), Some(want), "{every:?}");
+            assert_eq!(
+                next(Zone::Here, every, t, Some(30), t),
+                Some(want),
+                "{every:?}"
+            );
         }
     }
 
@@ -91,22 +86,29 @@ mod tests {
     fn the_31st_comes_back_after_a_short_month() {
         let feb = at(2026, 2, 28);
         assert_eq!(
-            next(Repeat::Monthly, feb, Some(31), feb),
+            next(Zone::Here, Repeat::Monthly, feb, Some(31), feb),
             Some(at(2026, 3, 31))
         );
         assert_eq!(
-            next(Repeat::Monthly, at(2026, 12, 5), Some(5), 0),
+            next(Zone::Here, Repeat::Monthly, at(2026, 12, 5), Some(5), 0),
             Some(at(2027, 1, 5))
         );
         assert_eq!(
-            next(Repeat::Yearly, at(2024, 2, 29), Some(29), 0),
+            next(Zone::Here, Repeat::Yearly, at(2024, 2, 29), Some(29), 0),
             Some(at(2025, 2, 28))
         );
     }
 
     #[test]
     fn a_task_finished_late_is_not_overdue_again() {
-        let next = next(Repeat::Daily, at(2026, 1, 1), Some(1), at(2026, 1, 10)).unwrap();
+        let next = next(
+            Zone::Here,
+            Repeat::Daily,
+            at(2026, 1, 1),
+            Some(1),
+            at(2026, 1, 10),
+        )
+        .unwrap();
         assert_eq!(next, at(2026, 1, 11));
     }
 }
