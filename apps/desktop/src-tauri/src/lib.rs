@@ -1,16 +1,21 @@
 //! The app window and the commands its screens call. All the rules live in `timebox-core`.
 mod ai;
 #[cfg(desktop)]
+mod claude;
+#[cfg(desktop)]
 mod desk;
 mod mail;
 mod secrets;
 #[cfg(desktop)]
 mod updates;
 
+#[cfg(desktop)]
+pub use claude::{serve as connector, FLAG as CONNECTOR};
+
 use std::sync::{Mutex, MutexGuard};
 
 use tauri::{Manager, State};
-use timebox_core::{Edit, Entry, Item, List, NewItem, Store, Who};
+use timebox_core::{Edit, Entry, Item, List, NewItem, Store};
 
 /// The database, or why it could not be opened, so the window can say so instead of not appearing.
 struct Tasks(Result<Mutex<Store>, String>);
@@ -45,10 +50,7 @@ fn add(tasks: State<Tasks>, title: &str) -> Answer<Item> {
 
 #[tauri::command]
 fn note(tasks: State<Tasks>, id: &str, text: &str) -> Answer<()> {
-    let store = tasks.store()?;
-    store
-        .add_entry(id, Who::You, "You", text)
-        .map_err(self::text)
+    tasks.store()?.reply(id, text).map_err(self::text)
 }
 
 #[tauri::command]
@@ -175,6 +177,10 @@ pub fn run() {
             ai::ai_turn_off,
             ai::draft_reply,
             ai::save_draft,
+            #[cfg(desktop)]
+            claude::claude,
+            #[cfg(desktop)]
+            claude::set_claude,
             #[cfg(desktop)]
             desk::desk,
             #[cfg(desktop)]

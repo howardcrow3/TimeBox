@@ -6,5 +6,6 @@ The Release workflow puts the section of the version it releases on the release'
 
 - TimeBox looks for a newer version on its own and shows a banner when there is one. "Install and restart" does the rest.
 - Reply to an email from its task. TimeBox shows who it goes to, sends it, and marks the task done.
+- Claude Desktop and Claude Code on your computer can add tasks, ask you things and read your answers. Turn it on under Connections.
 - Get a reminder when a task is due. TimeBox keeps running in the menu bar or tray, and can start when you log in.
 - Connections shows which version you have and has a "Check for updates" button.

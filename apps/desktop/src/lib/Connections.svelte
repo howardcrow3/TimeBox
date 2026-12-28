@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
-  import { type Account, type Ai, type Desk, api } from './api';
+  import { type Account, type Ai, type Claude, type Desk, api } from './api';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
   import { full } from './tasks';
@@ -20,6 +20,25 @@
   /** Not on a phone. */
   let desk = $state<Desk>();
   let deskError = $state('');
+  let claude = $state<Claude>();
+  let claudeSays = $state('');
+  let copied = $state(false);
+  void api.claude().then((c) => (claude = c), () => {});
+
+  async function setClaude(on: boolean) {
+    try {
+      await api.setClaude(on);
+      claudeSays = `Restart Claude to ${on ? 'use TimeBox there' : 'finish this'}.`;
+    } catch (e) {
+      claudeSays = String(e);
+    }
+    claude = await api.claude();
+  }
+  async function copy() {
+    await navigator.clipboard.writeText(claude!.command);
+    copied = true;
+    setTimeout(() => (copied = false), 2000);
+  }
   void api.desk().then((d) => (desk = d), () => {});
 
   async function set(work: Promise<void>) {
@@ -157,7 +176,16 @@
           {/if}
           {#if ai.problem}<p class="fine late" role="alert">{ai.problem}</p>{/if}
         {/if}
-        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats and projects add tasks and read your replies</div><span class="chip">Not built yet</span></div>
+        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats add tasks here and read what you answer</div>{#if claude?.on}<span class="chip ok">On</span>{/if}</div>
+        {#if claude}
+          <p class="fine">This works in Claude Desktop and Claude Code on this computer. Claude can see your tasks and your notes, but not the text of your emails. It reads your answers when you ask it to, or on a schedule you give it.</p>
+          <div class="acts">
+            {#if claude.desktop}<button class="btn" onclick={() => setClaude(!claude!.on)}>{claude.on ? 'Turn off in Claude Desktop' : 'Turn on in Claude Desktop'}</button>
+            {:else}<span>Claude Desktop is not on this computer.</span>{/if}
+            {#if claude.command}<button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied. Paste it in a terminal' : 'Copy the command for Claude Code'}</button>{/if}
+          </div>
+          {#if claudeSays}<p class="fine" role="status">{claudeSays}</p>{/if}
+        {:else}<p class="fine">Not on a phone yet.</p>{/if}
       </section>
       {#if desk}
         <section class="panel">

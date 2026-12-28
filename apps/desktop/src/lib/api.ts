@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string; imported: boolean };
 export type Ai = { unavailable: string; on: boolean; here: boolean; getting: boolean; gotBytes: number; sizeBytes: number; problem: string };
 export type Recipients = { to: { name: string; address: string }[]; from: string; allowed: boolean };
+/** `desktop`: Claude Desktop is on this computer. `command` adds TimeBox to Claude Code. */
+export type Claude = { desktop: boolean; on: boolean; command: string };
 /** What TimeBox does on a computer while its window is closed. */
 export type Desk = { reminders: boolean; login: boolean };
 export type Update = { version: string };
@@ -67,6 +69,8 @@ export const api = {
   allowSending: (id: string) => invoke<void>('allow_sending', { id }),
   sendReply: (id: string, to: string[]) => invoke<Item>('send_reply', { id, to }),
   saveDraft: (id: string, body: string) => invoke<void>('save_draft', { id, body }),
+  claude: () => invoke<Claude>('claude'),
+  setClaude: (on: boolean) => invoke<void>('set_claude', { on }),
   desk: () => invoke<Desk>('desk'),
   setReminders: (on: boolean) => invoke<void>('set_reminders', { on }),
   setLogin: (on: boolean) => invoke<void>('set_login', { on }),

@@ -202,7 +202,7 @@
     {#if done}
       <p class="state"><Icon name="check-circle" size={18} duo />Done{item.doneAt ? ` ${full(item.doneAt, now)}` : ''}</p>
     {:else if item.state === 'working'}
-      <p class="state"><Icon name="robot" size={18} duo />{item.ask}</p>
+      <p class="state"><Icon name="robot" size={18} duo />{item.from || 'The AI'} gets your answer the next time it looks in TimeBox</p>
     {:else if item.kind !== 'own'}
       <section class="need"><h3>What needs you</h3><p>{item.ask}</p></section>
     {:else if !history.length}
@@ -250,7 +250,7 @@
       </div>
     {/if}
     <div class="box">
-      <textarea id="reply" rows="1" placeholder="Add a note" aria-label="Note" bind:value={typed} onkeydown={keys}></textarea>
+      <textarea id="reply" rows="1" placeholder={item.kind === 'ai' && !done ? `Answer ${item.from || 'the AI'}` : 'Add a note'} aria-label="Note" bind:value={typed} onkeydown={keys}></textarea>
       <button class="go" aria-label="Save note" disabled={busy} onclick={() => save(typed)}><Icon name="arrow-up" /></button>
     </div>
   </div>

@@ -11,8 +11,11 @@ const app = path.resolve('../../target/debug/timebox-desktop');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'timebox-e2e-'));
 const shots = process.env.SHOTS;
 const PORT = Number(process.env.PORT || 4455);
+const env = { ...process.env, XDG_DATA_HOME: data, XDG_CONFIG_HOME: path.join(data, 'config'), TAURI_WEBVIEW_AUTOMATION: 'true' };
+const claude = path.join(env.XDG_CONFIG_HOME, 'Claude');
+fs.mkdirSync(claude, { recursive: true });
 const driver = spawn('WebKitWebDriver', [`--port=${PORT}`], {
-  env: { ...process.env, XDG_DATA_HOME: data, TAURI_WEBVIEW_AUTOMATION: 'true' }, stdio: 'inherit',
+  env, stdio: 'inherit',
 });
 // Stands in for the update server, at the address in updates.json.
 let newest;
@@ -63,7 +66,7 @@ const set = async (name, value) => {
 };
 async function sees(where, text, not = false) {
   let now = '';
-  for (let n = 0; n < 40; n++) {
+  for (let n = 0; n < 80; n++) {
     now = await run(`return document.querySelector(arguments[0])?.innerText ?? ''`, where);
     if (now.includes(text) !== not) return;
     await sleep(50);
@@ -79,6 +82,17 @@ async function add(title) {
   await click('Add a task');
   await type('New task', `${title}\n`);
   await sees('.row.on', title);
+}
+/** Asks the connector one thing, started the way Claude's settings say. */
+async function asClaude(name, args) {
+  const { command, args: flags } = JSON.parse(fs.readFileSync(path.join(claude, 'claude_desktop_config.json'))).mcpServers.timebox;
+  const p = spawn(command, flags, { env, stdio: ['pipe', 'pipe', 'inherit'] });
+  p.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })}\n`);
+  let out = '';
+  for await (const d of p.stdout) out += d;
+  const { result } = JSON.parse(out);
+  assert.ok(!result.isError, result.content[0].text);
+  return JSON.parse(result.content[0].text);
 }
 const step = async (name, f) => { await f(); console.log('ok  ', name); };
 
@@ -181,6 +195,28 @@ try {
     await click('For you');
     await click('Fix the gate');
     await sees('#right', 'Draft a reply', true);
+  });
+  await step('Claude asks something, gets the answer and finishes the task', async () => {
+    await click('Connections');
+    await click('Turn on in Claude Desktop');
+    await sees('#conns', 'Restart Claude');
+    await shot('claude');
+    await click('For you');
+    const { id } = await asClaude('add_task', { title: 'Pick a colour for the site', ask: 'Blue or green?', options: ['Blue', 'Green'], project: 'Website' });
+    await sees('#list', 'Pick a colour for the site');
+    await click('Pick a colour for the site');
+    await sees('.need', 'Blue or green?');
+    await shot('asked');
+    await click('Green');
+    await sees('.talk', 'gets your answer the next time');
+    const { tasks } = await asClaude('read_replies', {});
+    assert.equal(tasks[0].replies[0].text, 'Green');
+    await asClaude('update_task', { id, note: 'The site is green now', done: true });
+    await click('Done');
+    await sees('#list', 'Pick a colour for the site');
+    await click('Pick a colour for the site');
+    await sees('.talk', 'The site is green now');
+    await click('For you');
   });
   await step('remembers that reminders are off', async () => {
     await click('Connections');

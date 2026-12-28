@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/timebox-ai", "crates/timebox-core", "crates/timebox-google", "apps/desktop/src-tauri"]
+members = ["crates/timebox-ai", "crates/timebox-core", "crates/timebox-google", "crates/timebox-mcp", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

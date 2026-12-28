@@ -12,6 +12,7 @@ Tauri 2, a Rust core and Svelte 5, like the other Turtlebox apps.
 - `crates/timebox-core`: tasks, history, lists, steps, repeats and the SQLite database. No screens and no network.
 - `crates/timebox-google`: Google sign-in and Gmail. Starred conversations become tasks, and replies are sent from them.
 - `crates/timebox-ai`: the local model Turtlebox apps share (`docs/SHARED_MODELS.md` in the ceevee repository). It looks for tasks in new mail and drafts replies, on this computer only. The engine is behind the `llama` feature, which needs cmake and clang: `npm run tauri dev -- --features llama`.
+- `crates/timebox-mcp`: the connector for Claude and other AI apps on the same computer (MCP over stdio). They start `TimeBox --mcp` themselves. It can't delete anything, send email or read the text of emails.
 - `apps/desktop/src-tauri`: the window and the commands the screens call. The same code builds for iOS.
 - `apps/desktop/src`: the screens. `lib/tasks.ts` decides what shows where.
 - `apps/desktop/e2e/app.mjs`: drives the real app with a throwaway database (Linux).

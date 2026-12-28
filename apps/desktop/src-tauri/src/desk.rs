@@ -1,9 +1,9 @@
-//! What TimeBox does on a computer while its window is closed: it stays in the menu bar or tray and
-//! says when a task is due.
+//! What TimeBox does on a computer on its own: it stays in the menu bar or tray while its window is
+//! closed, says when a task is due, and shows what an AI app's connector changed.
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 use timebox_core::reminders;
@@ -16,7 +16,10 @@ pub const HIDDEN: &str = "--hidden";
 const REMINDERS: &str = "reminders";
 /// Up to when tasks have been looked at, so that nothing is missed while TimeBox is closed.
 const REMINDED: &str = "reminded";
-const EVERY: Duration = Duration::from_secs(20);
+/// Between looks for changes from outside.
+const BEAT: Duration = Duration::from_secs(2);
+/// Beats between looks for tasks that came due.
+const EVERY: u32 = 10;
 /// More than this at once are said as one.
 const MOST: usize = 3;
 
@@ -125,9 +128,20 @@ fn look(app: &AppHandle) -> Answer<()> {
 
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    std::thread::spawn(move || loop {
-        let _ = look(&app);
-        std::thread::sleep(EVERY);
+    let version = move |app: &AppHandle| app.state::<Tasks>().store().ok()?.version().ok();
+    std::thread::spawn(move || {
+        let mut was = version(&app);
+        for beat in (0..EVERY).cycle() {
+            if beat == 0 {
+                let _ = look(&app);
+            }
+            std::thread::sleep(BEAT);
+            let now = version(&app);
+            if now != was {
+                was = now;
+                let _ = app.emit("changed", ());
+            }
+        }
     });
 }
 

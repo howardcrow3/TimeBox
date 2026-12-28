@@ -517,6 +517,45 @@ impl Store {
         )
     }
 
+    /// What the person writes on a task. When an AI had asked something, its question joins the
+    /// history above the answer, and the task waits for the AI.
+    pub fn reply(&self, id: &str, text: &str) -> Result<()> {
+        let item = self.item(id)?;
+        let asked = item.kind == Kind::Ai && item.state == State::Open;
+        if asked && !text.trim().is_empty() {
+            self.add_entry(id, Who::Ai, &item.from, &item.ask)?;
+        }
+        self.add_entry(id, Who::You, "You", text)?;
+        if asked {
+            self.conn
+                .execute("UPDATE items SET state = 'working' WHERE id = ?1", [id])?;
+        }
+        Ok(())
+    }
+
+    /// An AI needs something from the person, whatever the task was before.
+    pub fn ask(
+        &self,
+        id: &str,
+        service: &str,
+        name: &str,
+        ask: &str,
+        options: &[String],
+    ) -> Result<()> {
+        self.one(self.conn.execute(
+            "UPDATE items SET kind = 'ai', service = ?2, sender = ?3, ask = ?4, options = ?5, state = 'open',
+               done_at = NULL, snooze_until = NULL, activity_at = ?6 WHERE id = ?1",
+            params![id, service, name, ask, json(options), now()],
+        )?)
+    }
+
+    /// Changes when another program, such as an AI app's connector, has written to the database.
+    pub fn version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "data_version", |r| r.get(0))?)
+    }
+
     pub fn setting(&self, name: &str) -> Result<Option<String>> {
         let found = self
             .conn
@@ -617,7 +656,7 @@ fn step(r: &Row) -> rusqlite::Result<Step> {
     })
 }
 
-fn json<T: serde::Serialize>(v: &T) -> String {
+fn json<T: serde::Serialize + ?Sized>(v: &T) -> String {
     serde_json::to_string(v).expect("plain text and lists always become JSON")
 }
 
