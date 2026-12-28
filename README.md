@@ -23,7 +23,7 @@ Run it from `apps/desktop`: `npm ci`, then `npm run tauri dev`. Checks: `cargo t
 A private to-do page for everything that needs its owner: Claude sessions, Claude projects, email and their own tasks. It is a claude.ai artifact with its own database.
 
 - `app/`: the page. `app.js` holds the screens and only knows tasks. `connectors.js` holds the mail and AI services it can use (Gmail and Claude so far). `style.css` and `dark.css` follow Turtlebox Design 2.0. `icons.json` is made by `icons.mjs` from a turtlebox-ui checkout (Phosphor Icons, MIT).
-- `brand/`: the TimeBox logo and icon as SVG and PNG. `node brand/make.mjs` redraws them and every app icon in `apps/desktop/src-tauri/icons`; it needs Playwright.
+- `brand/`: the TimeBox logo and icon as SVG and PNG. `brand/alternates/` keeps two other designs. `node brand/make.mjs` redraws them all, every app icon and the sidebar mark; add `clock` or `round-the-box` to put an alternate in the app. It needs Playwright.
 - `agent/worker.md`: the prompt of the "TimeBox check" scheduled task, with one file per service in `agent/connectors/` added at build. It runs six times a day and whenever a reply is sent from the page.
 - `agent/connect-project.md`: the message to paste into another Claude project so its threads show up here.
 - `build.py`: puts the parts together and writes `dist/index.html`, the file to upload to the artifact, and `dist/worker.md`.
