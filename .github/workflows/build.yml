@@ -56,6 +56,16 @@ jobs:
         shell: bash
         run: echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
       - run: cargo test -p timebox-core -p timebox-ai
+      - name: Say whether this build gets Google sign-in
+        shell: bash
+        env:
+          ID: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_ID }}
+          SECRET: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_SECRET }}
+        run: |
+          if [[ "$ID" == *.apps.googleusercontent.com ]]; then echo "Client ID: looks right"
+          elif [ -n "$ID" ]; then echo "::warning::Client ID: set, but not in the form Google uses"
+          else echo "::warning::Client ID: missing"; fi
+          [ -n "$SECRET" ] && echo "Client secret: set" || echo "::warning::Client secret: missing"
       - run: npm run tauri build -- --features llama
         env:
           # Signs the Mac app for this computer only, which Apple silicon needs before it runs anything.

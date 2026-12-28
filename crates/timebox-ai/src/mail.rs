@@ -27,15 +27,22 @@ pub struct Finding {
 #[derive(serde::Deserialize)]
 struct Found {
     kind: String,
+    #[serde(default)]
     task: String,
+    /// The deadline in the email's own words.
+    #[serde(default)]
+    when: String,
+    #[serde(default)]
     due: String,
 }
 
 /// The model says what an email is, which it does well. Whether that needs the person is decided here,
 /// because asked directly it plays safe and says no.
 const NEEDS_ME: [&str; 3] = ["question", "request", "bill"];
-const FOUND: &str = r#"root ::= "{\"kind\":\"" kind "\",\"task\":\"" [^"\\\x00-\x1F]{0,140} "\",\"due\":\"" date? "\"}"
-kind ::= "question" | "request" | "bill" | "advert" | "newsletter" | "receipt" | "update" | "thanks" | "junk"
+const FOUND: &str = r#"root ::= "{\"kind\":\"" (mine | other)
+mine ::= ("question" | "request" | "bill") "\",\"task\":\"" [^"\\\x00-\x20,.:;!?0-9]{2,30} " " text{5,130} "\",\"when\":\"" ("\",\"due\":\"\"}" | text{3,50} "\",\"due\":\"" date "\"}")
+other ::= ("advert" | "newsletter" | "receipt" | "update" | "thanks" | "junk") "\"}"
+text ::= [^"\\\x00-\x1F]
 date ::= "20" [0-9] [0-9] "-" [0-1] [0-9] "-" [0-3] [0-9]"#;
 
 /// Whether the newest email leaves something for the person to do. `Err(Answer)` means only this one
@@ -66,10 +73,32 @@ pub fn find(
     Ok(Some(Finding {
         ask: task.into(),
         // A date before the email or far after it is a misreading.
-        due: NaiveDate::parse_from_str(&f.due, "%Y-%m-%d")
-            .ok()
+        due: soon(&f.when, sent)
+            .or_else(|| NaiveDate::parse_from_str(&f.due, "%Y-%m-%d").ok())
             .filter(|d| *d >= sent && *d <= sent + Days::new(400)),
     }))
+}
+
+/// The day meant by words like "by Thursday morning". Small models often count these wrong. `None`
+/// when the words give a date themselves, more than one day, or none.
+fn soon(when: &str, sent: NaiveDate) -> Option<NaiveDate> {
+    let when = when.to_lowercase();
+    if when.contains(|c: char| c.is_ascii_digit()) || when.contains("next") {
+        return None;
+    }
+    let words: Vec<&str> = when.split(|c: char| !c.is_alphabetic()).collect();
+    let mut days = (0..8).filter_map(|n| {
+        let day = sent + Days::new(n);
+        let name = day.format("%A").to_string().to_lowercase();
+        let said = match n {
+            0 => words.contains(&"today") || words.contains(&"tonight"),
+            1 => words.contains(&"tomorrow") || words.contains(&name.as_str()),
+            // The email's own weekday means a week later.
+            _ => words.contains(&name.as_str()),
+        };
+        said.then_some(day)
+    });
+    days.next().filter(|_| days.next().is_none())
 }
 
 /// A reply for the person to check. `say` is what they want said, or empty.
@@ -80,8 +109,8 @@ pub fn draft(
     say: &str,
 ) -> Result<String> {
     let say = match say.trim() {
-        "" => "They have not said what to answer. Where it is their decision, leave a gap in square brackets, such as [yes or no].".into(),
-        s => format!("What they want to say: {}", s.chars().take(1000).collect::<String>()),
+        "" => "I have not said what to answer. Where it is my decision, leave a gap in square brackets, such as [yes or no].".into(),
+        s => format!("What I want to say, in short: {}\nWrite that out as a full, polite reply.", s.chars().take(1000).collect::<String>()),
     };
     let raw = ask(&Request {
         prompt: include_str!("../prompts/reply.md")
@@ -202,6 +231,25 @@ mod tests {
             look(r#"{"kind":"request","task":"Si"#),
             Err(Error::Answer(_))
         ));
+    }
+
+    #[test]
+    fn weekdays_are_worked_out_here_and_not_by_the_model() {
+        let sent = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap(); // a Tuesday
+        let day = |w| soon(w, sent).map(|d| d.to_string());
+        assert_eq!(day("by Thursday morning").as_deref(), Some("2027-01-07"));
+        assert_eq!(day("tomorrow").as_deref(), Some("2027-01-06"));
+        assert_eq!(day("Tuesday").as_deref(), Some("2027-01-12"));
+        assert_eq!(day("tonight").as_deref(), Some("2027-01-05"));
+        for unclear in [
+            "January 20, 2027",
+            "Friday the 15th",
+            "next Friday",
+            "Monday or Friday",
+            "soon",
+        ] {
+            assert_eq!(day(unclear), None, "{unclear}");
+        }
     }
 
     #[test]

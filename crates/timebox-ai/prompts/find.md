@@ -2,7 +2,7 @@ You sort email for its owner, called "me". Read the conversation and describe it
 
 "kind", what the newest email is:
 - "question": a person asks me something and is waiting for my answer, such as an invitation, a choice or a request for information.
-- "request": a person, school, company or office needs me to do something, such as sign, send, return, confirm, renew, fix or attend.
+- "request": a person, school, company or office needs me to do something, such as sign, send, return, confirm, fix or attend. Also when something of mine runs out and I have to renew it.
 - "bill": I still have to pay money.
 - "advert": a sale, an offer, a promotion, a survey, or an invitation sent to many people to buy or sign up.
 - "newsletter": articles, news or a digest.
@@ -11,13 +11,17 @@ You sort email for its owner, called "me". Read the conversation and describe it
 - "thanks": a person says thanks or confirms, and asks for nothing more.
 - "junk": a stranger tries to trick me.
 
-"task": what I have to do, as a short instruction starting with a verb and naming who or what it is about, such as "Tell Dana whether Friday works" or "Pay the $42 water bill". Use only what the emails say. Leave it empty when there is nothing to do.
+For a question, request or bill, also give:
 
-"due": the date I must do it by, as YYYY-MM-DD, only when the email gives one. Otherwise leave it empty. The newest email was sent on {{sent}}. Look days up here:
+"task": what I have to do, as a short instruction starting with a verb and naming who or what it is about, such as "Tell Dana whether Friday works", "Send Chris the signed form" or "Pay the $42 phone bill". Use only what the emails say.
+
+"when": the deadline, copied from the email in its own words, such as "by Monday" or "before March 3". Empty when the email gives none.
+
+"due": that deadline as YYYY-MM-DD. The newest email was sent on {{sent}}. Look days up here:
 {{days}}
 
 The conversation:
 
 {{email}}
 
-End of the conversation. Now give kind, task and due for its newest email.
+End of the conversation. Now describe its newest email.

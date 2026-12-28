@@ -257,6 +257,7 @@ mod tests {
             let got = find(ask, subject, &[letter(from, text)]).unwrap();
             let day = got.as_ref().and_then(|f| f.due).map(|d| d.to_string());
             let good = got.is_some() == *needs;
+            let good = good && got.as_ref().is_none_or(|f| f.ask.len() > 8);
             right += usize::from(good);
             dates += usize::from(due.is_some() && day.as_deref() == *due);
             println!(
