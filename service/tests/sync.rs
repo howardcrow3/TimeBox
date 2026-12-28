@@ -176,7 +176,7 @@ async fn strangers_and_bad_requests_get_nowhere() {
     refused(mine.send(&ring, S, 1, &vec![0; 400_000]).await, 413);
     // One that is in sync already can't be pulled into another space.
     let id = theirs.device().public().id();
-    refused(theirs.ask_link().await, 404);
+    refused(theirs.ask_link().await, 409);
     refused(
         mine.remove(&ring, &id, &mine.members().await.unwrap())
             .await,

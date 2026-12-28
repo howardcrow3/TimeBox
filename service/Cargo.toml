@@ -15,6 +15,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
+timebox-core = { path = "../crates/timebox-core" }
+timebox-mcp = { path = "../crates/timebox-mcp" }
 timebox-sync = { path = "../crates/timebox-sync" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 url = "2"

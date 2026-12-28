@@ -3,9 +3,10 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use timebox_core::{Change, NewItem, Scope, State, Store};
 use timebox_service::{Db, Request, Response, Service};
-use timebox_sync::wire::{Approve, Asking, Connection, Locked, NewSpace};
-use timebox_sync::{text, Device, Keyring};
+use timebox_sync::wire::{Append, Approve, Asking, Changes, Connection, Locked, NewSpace};
+use timebox_sync::{text, Device, Keyring, Stream};
 
 const T: i64 = 1_800_000_000;
 const BACK: &str = "https://claude.ai/api/mcp/auth_callback";
@@ -319,6 +320,143 @@ async fn answers_go_only_to_addresses_we_know() {
             "{other}"
         );
     }
+}
+
+impl World {
+    async fn call(&self, access: &str, tool: &str, args: Value) -> Value {
+        let bearer = format!("Bearer {access}");
+        let ask = json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": tool, "arguments": args } });
+        let r = self
+            .ask(
+                "POST",
+                "/mcp",
+                &[("authorization", &bearer)],
+                &ask.to_string(),
+                T,
+            )
+            .await;
+        let r = body(&r)["result"].clone();
+        assert_eq!(r["isError"], false, "{r}");
+        serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    /// Sends what is new in `store`, and takes in the rest. `last` is how far it has read.
+    async fn sync(&self, store: &Store, last: &mut u64, sent: &mut i64) {
+        let path = format!("/v1/changes?stream=shared&after={last}");
+        let got = self.mine("GET", &path, &Value::Null, T).await;
+        let got: Changes = serde_json::from_slice(&got.body).unwrap();
+        for c in got.changes {
+            let plain = self
+                .ring
+                .shared
+                .open_change(Stream::Shared, &c.data.0)
+                .unwrap();
+            store
+                .apply(&serde_json::from_slice::<Vec<Change>>(&plain).unwrap())
+                .unwrap();
+            *last = c.number;
+        }
+        let (out, cursor) = store.outgoing(Scope::Shared, *sent).unwrap();
+        *sent = cursor;
+        if !out.is_empty() {
+            let plain = serde_json::to_vec(&out).unwrap();
+            let data = Locked(self.ring.shared.lock_change(Stream::Shared, &plain));
+            let a = Append {
+                stream: Stream::Shared,
+                after: *last,
+                data,
+            };
+            assert_eq!(
+                self.mine("POST", "/v1/changes", &json!(a), T).await.status,
+                200
+            );
+            *last += 1;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_question_reaches_the_person_and_the_answer_goes_back() {
+    let w = World::new().await;
+    let (client, _, code) = w.let_in().await;
+    let pairs = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("client_id", &client),
+        ("redirect_uri", BACK),
+        ("code_verifier", "verifier"),
+    ];
+    let access = body(&w.token(&pairs, T).await)["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let zone = json!({ "zone": "America/Los_Angeles" });
+    assert_eq!(w.mine("PUT", "/v1/zone", &zone, T).await.status, 204);
+    assert_eq!(
+        w.mine("PUT", "/v1/zone", &json!({ "zone": "Moon" }), T)
+            .await
+            .status,
+        400
+    );
+
+    let mac = Store::in_memory().unwrap();
+    mac.sync_as("mac", b"key").unwrap();
+    mac.put(&NewItem::own("My secret")).unwrap();
+    let (mut last, mut sent) = (0, 0);
+
+    let made = w.call(&access, "add_task", json!({ "title": "Pick a logo", "ask": "Which one?", "options": ["A", "B"], "due": "2027-01-08T15:00" })).await;
+    let id = made["id"].as_str().unwrap();
+    w.sync(&mac, &mut last, &mut sent).await;
+    let task = mac.item(id).unwrap();
+    assert_eq!((task.ask.as_str(), task.options.len()), ("Which one?", 2));
+    // Three in the afternoon in California, not in the data center.
+    assert_eq!(task.due, Some(1_799_449_200_000));
+    mac.reply(id, "B, but bigger").unwrap();
+    w.sync(&mac, &mut last, &mut sent).await;
+
+    let got = w.call(&access, "read_replies", json!({})).await;
+    assert_eq!(got["tasks"][0]["replies"][0]["text"], "B, but bigger");
+    let all = w
+        .call(&access, "list_tasks", json!({ "show": "with_ai" }))
+        .await;
+    assert!(!all.to_string().contains("secret"));
+    w.call(
+        &access,
+        "update_task",
+        json!({ "id": id, "note": "Made it bigger", "done": true }),
+    )
+    .await;
+    w.sync(&mac, &mut last, &mut sent).await;
+    assert_eq!(mac.item(id).unwrap().state, State::Done);
+    assert_eq!(last, 3, "reading adds nothing");
+
+    // The same after the changes were put together in one copy.
+    let plain = serde_json::to_vec(&mac.everything(Scope::Shared).unwrap()).unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("secret"));
+    let locked = w.ring.shared.lock_copy(Stream::Shared, 3, &plain);
+    let (path, time) = ("/v1/copy/shared/3/0", T.to_string());
+    let (who, sign) = (
+        w.device.public().id(),
+        w.device.sign("PUT", path, T, &locked),
+    );
+    let r = Request {
+        method: "PUT".into(),
+        path: path.into(),
+        query: String::new(),
+        headers: [
+            ("x-tb-device", who),
+            ("x-tb-time", time),
+            ("x-tb-sign", sign),
+        ]
+        .map(|(n, v)| (n.into(), v))
+        .into(),
+        body: locked,
+    };
+    assert_eq!(w.service.answer(&r, T).await.status, 204);
+    let copy = json!({ "stream": "shared", "upto": 3, "parts": 1 });
+    assert_eq!(w.mine("POST", "/v1/copy", &copy, T).await.status, 204);
+    let got = w.call(&access, "get_task", json!({ "id": id })).await;
+    assert!(got.to_string().contains("Made it bigger"));
 }
 
 #[tokio::test]

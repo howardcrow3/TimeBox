@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
-    repeat, Account, Draft, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who,
+    repeat, Account, Draft, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who, Zone,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -108,10 +108,12 @@ CREATE TABLE settings (
   value TEXT NOT NULL
 ) STRICT;
 ",
+    include_str!("migrations/5.sql"),
 ];
 
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
+    zone: Zone,
 }
 
 impl Store {
@@ -137,7 +139,19 @@ impl Store {
             tx.pragma_update(None, "user_version", n + 1)?;
             tx.commit()?;
         }
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            zone: Zone::default(),
+        })
+    }
+
+    pub fn zone(&self) -> Zone {
+        self.zone
+    }
+
+    /// Where the person is, for a server that is somewhere else.
+    pub fn set_zone(&mut self, zone: Zone) {
+        self.zone = zone;
     }
 
     pub fn items(&self) -> Result<Vec<Item>> {
@@ -149,7 +163,7 @@ impl Store {
         let mut steps: HashMap<String, Vec<Step>> = HashMap::new();
         let mut q = self
             .conn
-            .prepare("SELECT id, title, done, item_id FROM steps ORDER BY rowid")?;
+            .prepare("SELECT id, title, done, item_id FROM steps ORDER BY created_at, rowid")?;
         for row in q.query_map([], |r| Ok((r.get(3)?, step(r)?)))? {
             let (id, step) = row?;
             steps.entry(id).or_default().push(step);
@@ -166,9 +180,9 @@ impl Store {
             .query_row("SELECT * FROM items WHERE id = ?1", [id], item)
             .optional()?
             .ok_or(StoreError::NotFound)?;
-        let mut q = self
-            .conn
-            .prepare("SELECT id, title, done FROM steps WHERE item_id = ?1 ORDER BY rowid")?;
+        let mut q = self.conn.prepare(
+            "SELECT id, title, done FROM steps WHERE item_id = ?1 ORDER BY created_at, rowid",
+        )?;
         found.steps = q.query_map([id], step)?.collect::<rusqlite::Result<_>>()?;
         Ok(found)
     }
@@ -193,24 +207,33 @@ impl Store {
 
     /// Adds a task. A connector that gives a service and reference already in the list gets the
     /// existing task brought up to date instead, so checking twice never makes two tasks. What the
-    /// person may have set (star, date, done) is left as it is, and so is a draft unless there is a new one.
+    /// person may have set (title, star, date, done) is left as it is, and so is a draft unless there is a new one.
     pub fn put(&self, new: &NewItem) -> Result<Item> {
         let title = new.title.trim();
         if title.is_empty() {
             return Err(StoreError::Empty);
         }
         let now = now();
-        let id: String = self.conn.query_row(
+        let tx = self.conn.unchecked_transaction()?;
+        let new_id = self.id_for(new)?;
+        // Known from another of the person's devices, and only now read here.
+        tx.execute(
+            "UPDATE items SET service = ?2, reference = ?3 WHERE id = ?1 AND reference = ''",
+            [&new_id, &new.service, &new.reference],
+        )?;
+        let id: String = tx.query_row(
             "INSERT INTO items (id, title, ask, kind, service, reference, project, sender, url, icon, state,
-               priority, due, all_day, options, draft, created_at, activity_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', ?11, ?12, ?16, ?13, ?14, ?15, ?15)
+               priority, due, all_day, options, draft, created_at, activity_at, shared)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', ?11, ?12, ?16, ?13, ?14, ?15, ?15, ?4 = 'ai')
              ON CONFLICT (service, reference) WHERE reference <> '' DO UPDATE SET
-               title = excluded.title, ask = excluded.ask, project = excluded.project, sender = excluded.sender,
+               title = CASE WHEN title_typed THEN title ELSE excluded.title END,
+               all_day = CASE WHEN due_typed OR due IS NOT NULL THEN all_day ELSE excluded.all_day END,
+               due = CASE WHEN due_typed THEN due ELSE COALESCE(due, excluded.due) END, ask = excluded.ask, project = excluded.project, sender = excluded.sender,
                url = excluded.url, icon = excluded.icon, options = excluded.options,
                draft = COALESCE(excluded.draft, draft)
              RETURNING id",
             params![
-                new_id(),
+                new_id,
                 title,
                 new.ask,
                 new.kind.as_str(),
@@ -229,6 +252,7 @@ impl Store {
             ],
             |r| r.get(0),
         )?;
+        tx.commit()?;
         self.item(&id)
     }
 
@@ -274,7 +298,12 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        id.map(|id| self.item(&id)).transpose()
+        // Or one that another device made from it, which was not read here yet.
+        let id = id.unwrap_or(self.mail_id(service, reference)?);
+        match self.item(&id) {
+            Err(StoreError::NotFound) => Ok(None),
+            found => found.map(Some),
+        }
     }
 
     /// Remembers which version of something in a service was read. It stays when its task is deleted.
@@ -378,9 +407,15 @@ impl Store {
         if text.is_empty() {
             return Err(StoreError::Empty);
         }
-        let now = now();
         let tx = self.conn.unchecked_transaction()?;
         self.touch(id)?;
+        // Two lines in the same moment still have an order on every device.
+        let last: Option<i64> = tx.query_row(
+            "SELECT MAX(at) FROM entries WHERE item_id = ?1 AND reference = ''",
+            [id],
+            |r| r.get(0),
+        )?;
+        let now = last.map_or(now(), |l| now().max(l + 1));
         tx.execute(
             "INSERT INTO entries (id, item_id, at, who, name, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![new_id(), id, now, who.as_str(), name, text],
@@ -407,19 +442,23 @@ impl Store {
                 tx.query_row("SELECT repeat_day FROM items WHERE id = ?1", [id], |r| {
                     r.get(0)
                 })?;
-            if let Some(next) = repeat::next(every, due, day, now) {
-                let new_id = new_id();
-                tx.execute(
+            if let Some(next) = repeat::next(self.zone, every, due, day, now) {
+                // Finished on two devices at once, it still comes back as one task.
+                let new_id = id_from(&format!("{id} {due}"));
+                let new = tx.execute(
                     "INSERT INTO items (id, title, ask, kind, service, reference, project, sender, url, icon, state,
-                       priority, due, all_day, repeat, repeat_day, list_id, repeated_from, options, created_at, activity_at)
+                       priority, due, all_day, repeat, repeat_day, list_id, repeated_from, options, created_at, activity_at,
+                       shared, title_typed, due_typed)
                      SELECT ?2, title, ask, kind, service, '', project, sender, url, icon, 'open',
-                       priority, ?3, all_day, repeat, repeat_day, list_id, id, '[]', ?4, ?4 FROM items WHERE id = ?1",
+                       priority, ?3, all_day, repeat, repeat_day, list_id, id, '[]', ?4, ?4,
+                       shared, title_typed, due_typed FROM items WHERE id = ?1
+                     ON CONFLICT DO NOTHING",
                     params![id, new_id, next, now],
                 )?;
-                for s in &was.steps {
+                for (n, s) in was.steps.iter().enumerate().filter(|_| new > 0) {
                     tx.execute(
-                        "INSERT INTO steps (id, item_id, title) VALUES (?1, ?2, ?3)",
-                        params![self::new_id(), new_id, s.title],
+                        "INSERT INTO steps (id, item_id, title, created_at) VALUES (?1, ?2, ?3, ?4)",
+                        params![id_from(&format!("{new_id} {}", s.id)), new_id, s.title, now + n as i64],
                     )?;
                 }
             }
@@ -455,10 +494,12 @@ impl Store {
         let was = self.item(id)?;
         // Keep the day it was first set for: a task for the 31st goes back to the 31st after February.
         let same = was.due == e.due && was.repeat == every;
-        let day = e.due.and_then(repeat::day_of_month);
+        let day = e.due.and_then(|due| repeat::day_of_month(self.zone, due));
         self.conn.execute(
             "UPDATE items SET title = ?2, priority = ?3, due = ?4, all_day = ?5, repeat = ?6, list_id = ?7,
-               repeat_day = CASE WHEN ?8 THEN repeat_day ELSE ?9 END, activity_at = MAX(?10, created_at + 1)
+               repeat_day = CASE WHEN ?8 THEN repeat_day ELSE ?9 END,
+               title_typed = title_typed OR title <> ?2,
+               due_typed = due_typed OR due IS NOT ?4 OR all_day <> ?5 OR repeat IS NOT ?6, activity_at = MAX(?10, created_at + 1)
              WHERE id = ?1",
             params![
                 id,
@@ -489,8 +530,8 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         self.touch(id)?;
         tx.execute(
-            "INSERT INTO steps (id, item_id, title) VALUES (?1, ?2, ?3)",
-            params![new_id(), id, title],
+            "INSERT INTO steps (id, item_id, title, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![new_id(), id, title, now()],
         )?;
         tx.commit()?;
         Ok(())
@@ -533,7 +574,7 @@ impl Store {
         Ok(())
     }
 
-    /// An AI needs something from the person, whatever the task was before.
+    /// An AI needs something from the person. Not on a task about an email, which no AI service sees.
     pub fn ask(
         &self,
         id: &str,
@@ -543,10 +584,20 @@ impl Store {
         options: &[String],
     ) -> Result<()> {
         self.one(self.conn.execute(
-            "UPDATE items SET kind = 'ai', service = ?2, sender = ?3, ask = ?4, options = ?5, state = 'open',
-               done_at = NULL, snooze_until = NULL, activity_at = ?6 WHERE id = ?1",
+            "UPDATE items SET kind = 'ai', shared = 1, service = ?2, sender = ?3, ask = ?4, options = ?5, state = 'open',
+               done_at = NULL, snooze_until = NULL, activity_at = ?6 WHERE id = ?1 AND kind <> 'mail'",
             params![id, service, name, ask, json(options), now()],
         )?)
+    }
+
+    /// Lets the person's AI services see a task when they reach it from elsewhere, or stops that.
+    /// Never a task about an email.
+    pub fn share(&self, id: &str, shared: bool) -> Result<()> {
+        self.change(
+            "UPDATE items SET shared = ?2 WHERE id = ?1 AND kind <> 'mail'",
+            id,
+            shared,
+        )
     }
 
     /// Changes when another program, such as an AI app's connector, has written to the database.
@@ -638,13 +689,18 @@ impl Store {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-fn new_id() -> String {
+/// The same id on every device for the same text.
+fn id_from(text: &str) -> String {
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, text.as_bytes()).to_string()
+}
+
+pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
@@ -932,6 +988,49 @@ mod tests {
             s.add_entry("nope", Who::You, "You", "x"),
             Err(StoreError::NotFound)
         ));
+    }
+
+    #[test]
+    fn a_database_from_before_syncing_is_all_handed_out_except_email() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..4] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        conn.execute_batch(
+            "INSERT INTO lists VALUES ('l', 'Home', 1);
+             INSERT INTO items (id, title, ask, kind, service, reference, project, sender, url, icon, state, priority,
+               list_id, options, created_at, activity_at) VALUES
+               ('own', 'Milk', '', 'own', '', '', '', '', '', '', 'open', 3, 'l', '[]', 1, 5),
+               ('mail', 'Secret', 'Secret', 'mail', 'gmail', 'a/t', '', 'Secret', 'Secret', '', 'open', 1, NULL, '[]', 1, 6),
+               ('ai', 'Pick', 'Which?', 'ai', 'claude', '', '', 'Claude', '', '', 'open', 2, NULL, '[\"A\"]', 1, 7);
+             INSERT INTO steps VALUES ('s2', 'own', 'First', 0), ('s1', 'own', 'Second', 1);
+             INSERT INTO entries (id, item_id, at, who, name, text, reference) VALUES
+               ('e1', 'mail', 3, 'other', 'Secret', 'Secret', 'm1'), ('e2', 'mail', 4, 'you', 'You', 'Mine', '');",
+        )
+        .unwrap();
+        let old = Store::ready(conn).unwrap();
+        old.sync_as("old", b"key").unwrap();
+        let mut out = old.everything(crate::Scope::Private).unwrap();
+        assert!(!serde_json::to_string(&out).unwrap().contains("Secret"));
+        out.extend(old.everything(crate::Scope::Shared).unwrap());
+        assert_eq!(
+            old.outgoing(crate::Scope::Private, 0).unwrap().0.len(),
+            out.iter()
+                .filter(|c| c.id != "ai" || c.field == "shared")
+                .count()
+        );
+        let new = Store::in_memory().unwrap();
+        new.apply(&out).unwrap();
+        let steps = |s: &Store| s.item("own").unwrap().steps;
+        assert_eq!(steps(&new), steps(&old));
+        assert_eq!(steps(&new)[0].title, "First");
+        assert_eq!(new.item("own").unwrap(), old.item("own").unwrap());
+        assert_eq!(new.item("ai").unwrap(), old.item("ai").unwrap());
+        assert_eq!(
+            (new.items().unwrap().len(), new.lists().unwrap().len()),
+            (3, 1)
+        );
     }
 
     #[test]

@@ -54,6 +54,10 @@ impl Server {
         }
     }
 
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// Answers one line at a time until the AI app hangs up.
     pub fn run(mut self, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
         for line in input.lines() {
@@ -73,7 +77,8 @@ impl Server {
         Ok(())
     }
 
-    fn answer(&mut self, message: &Value) -> Option<Value> {
+    /// Answers one message. None when it does not ask for an answer.
+    pub fn answer(&mut self, message: &Value) -> Option<Value> {
         // Without an id nobody waits for an answer.
         let id = message.get("id")?;
         let params = &message["params"];

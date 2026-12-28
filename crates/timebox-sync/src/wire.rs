@@ -114,6 +114,13 @@ pub struct Asking {
     pub lockbox: [u8; 32],
 }
 
+/// So that an AI's "Friday at three" is the person's.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Zone {
+    /// Such as America/Los_Angeles.
+    pub zone: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Problem {
     pub error: String,

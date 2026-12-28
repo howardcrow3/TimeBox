@@ -1,6 +1,6 @@
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde_json::{json, Value};
-use timebox_core::{Edit, Item, Kind, NewItem, State, Store, StoreError, Who};
+use timebox_core::{Edit, Item, Kind, NewItem, State, Store, StoreError, Who, Zone};
 
 use crate::Client;
 
@@ -85,7 +85,7 @@ fn options(args: &Value) -> Vec<String> {
 }
 
 /// When, and whether that is a whole day, which a task is due at the end of.
-fn due(args: &Value) -> Result<Option<(i64, bool)>, String> {
+fn due(zone: Zone, args: &Value) -> Result<Option<(i64, bool)>, String> {
     let given = arg(args, "due");
     if given.is_empty() {
         return Ok(None);
@@ -97,8 +97,7 @@ fn due(args: &Value) -> Result<Option<(i64, bool)>, String> {
         .or_else(|_| time("%Y-%m-%dT%H:%M"))
         .or_else(|_| time("%Y-%m-%dT%H:%M:%S"))
     {
-        let at = Local.from_local_datetime(&at).earliest();
-        return Ok(at.map(|at| (at.timestamp_millis(), whole)));
+        return Ok(zone.at(at).map(|at| (at, whole)));
     }
     DateTime::parse_from_rfc3339(given)
         .map(|at| Some((at.timestamp_millis(), false)))
@@ -110,7 +109,7 @@ fn add(store: &Store, client: &Client, args: &Value) -> Answer {
     if !url.is_empty() && !url.starts_with("https://") {
         return Err("`url` has to start with https://.".into());
     }
-    let due = due(args)?;
+    let due = due(store.zone(), args)?;
     let important = args["important"] == true;
     let mut new = NewItem {
         project: arg(args, "project").into(),
@@ -131,6 +130,7 @@ fn add(store: &Store, client: &Client, args: &Value) -> Answer {
         new.priority = 1;
     }
     let item = store.put(&new).map_err(say)?;
+    store.share(&item.id, true).map_err(say)?;
     let context = match arg(args, "context") {
         "" => "Added this task.",
         c => c,
@@ -155,7 +155,7 @@ fn replies(store: &Store, args: &Value) -> Answer {
             .rev()
             .take_while(|e| e.who != Who::Ai)
             .filter(|e| e.who == Who::You)
-            .map(|e| json!({ "at": time(e.at), "text": e.text }))
+            .map(|e| json!({ "at": time(store.zone(), e.at), "text": e.text }))
             .collect();
         if said.is_empty() {
             continue;
@@ -169,7 +169,7 @@ fn replies(store: &Store, args: &Value) -> Answer {
 fn update(store: &Store, client: &Client, args: &Value) -> Answer {
     let id = arg(args, "id");
     let (note, ask) = (arg(args, "note"), arg(args, "ask"));
-    let (due, done) = (due(args)?, args["done"] == true);
+    let (due, done) = (due(store.zone(), args)?, args["done"] == true);
     if note.is_empty() && ask.is_empty() && due.is_none() && !done {
         return Err("Give a note, an ask, a due date or done.".into());
     }
@@ -208,7 +208,7 @@ fn update(store: &Store, client: &Client, args: &Value) -> Answer {
 }
 
 fn tasks(store: &Store, args: &Value) -> Answer {
-    let now = Local::now().timestamp_millis();
+    let now = Utc::now().timestamp_millis();
     let show = match arg(args, "show") {
         "" => "open",
         s => s,
@@ -228,7 +228,7 @@ fn tasks(store: &Store, args: &Value) -> Answer {
             let words = [&i.title, &i.ask, &i.from, &i.project].map(|w| w.to_lowercase());
             place == show && words.iter().any(|w| w.contains(&search))
         })
-        .map(brief)
+        .map(|i| brief(store.zone(), i))
         .collect();
     let left = found.len().saturating_sub(MOST);
     let found: Vec<Value> = found.into_iter().take(MOST).collect();
@@ -237,7 +237,7 @@ fn tasks(store: &Store, args: &Value) -> Answer {
 
 fn task(store: &Store, args: &Value) -> Answer {
     let item = store.item(arg(args, "id")).map_err(say)?;
-    let mut out = brief(&item);
+    let mut out = brief(store.zone(), &item);
     out["steps"] = item
         .steps
         .iter()
@@ -253,14 +253,14 @@ fn task(store: &Store, args: &Value) -> Answer {
             } else {
                 &e.text
             };
-            json!({ "at": time(e.at), "who": e.name, "text": text })
+            json!({ "at": time(store.zone(), e.at), "who": e.name, "text": text })
         })
         .collect();
     Ok(out)
 }
 
-fn brief(i: &Item) -> Value {
-    let mut out = json!({ "id": i.id, "title": i.title, "added": time(i.created_at) });
+fn brief(zone: Zone, i: &Item) -> Value {
+    let mut out = json!({ "id": i.id, "title": i.title, "added": time(zone, i.created_at) });
     for (name, value) in [
         ("ask", &i.ask),
         ("from", &i.from),
@@ -272,7 +272,7 @@ fn brief(i: &Item) -> Value {
         }
     }
     if let Some(due) = i.due {
-        let day = time(due);
+        let day = time(zone, due);
         out["due"] = json!(if i.all_day { &day[..10] } else { &day });
     }
     if i.priority == 1 {
@@ -281,10 +281,8 @@ fn brief(i: &Item) -> Value {
     out
 }
 
-fn time(ms: i64) -> String {
-    Local
-        .timestamp_millis_opt(ms)
-        .earliest()
+fn time(zone: Zone, ms: i64) -> String {
+    zone.clock(ms)
         .map(|t| t.format("%Y-%m-%dT%H:%M").to_string())
         .unwrap_or_else(|| "0000-00-00".into())
 }

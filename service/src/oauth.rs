@@ -65,6 +65,7 @@ struct Pass {
 /// An AI service that may read and write the shared tasks, for the length of one request.
 pub(crate) struct Guest {
     pub space: String,
+    pub connection: String,
     pub name: String,
     pub keys: Keys,
 }
@@ -520,6 +521,7 @@ impl Service {
         let keys = keys.map_err(|e| Failure::Broken(format!("a connection's keys: {e}")))?;
         Ok(Some(Guest {
             space: pass.space,
+            connection: pass.connection,
             name: connection.name,
             keys,
         }))

@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use timebox_sync::wire::{
     Append, Appended, Approve, Asking, Change, Changes, Connection, Copy, Link, Locked, Members,
-    NewCopy, NewSpace, Problem, Remove, MOST_CHANGE, MOST_PART,
+    NewCopy, NewSpace, Problem, Remove, Zone, MOST_CHANGE, MOST_PART,
 };
 use timebox_sync::{text, Public, Stream};
 
@@ -99,6 +99,9 @@ impl Service {
         match (r.method.as_str(), parts.as_slice()) {
             ("POST", ["space"]) if known.is_none() => return self.start(r, id, now).await,
             ("POST", ["links"]) if known.is_none() => return self.ask_link(r, id, now).await,
+            ("POST", ["space" | "links"]) => {
+                return no(409, "exists", "Sync is already on for this device.")
+            }
             _ => {}
         }
         let Some(me) = known else {
@@ -171,6 +174,7 @@ impl Service {
                 .with("content-type", "application/octet-stream".into()))
             }
             ("POST", ["devices", "remove"]) => self.remove(r, &me.space).await,
+            ("PUT", ["zone"]) => self.set_zone(r, &me.space).await,
             ("DELETE", ["connections", ai]) => self.disconnect(&me.space, ai).await,
             ("GET", ["asking", code]) => {
                 let (_, a) = self.asking(&tidy(code)?, now).await?;
@@ -358,6 +362,20 @@ impl Service {
                 .map(|k| Op::Put(keyring_row(id, &k.id, k.keyring.0), When::Always)),
         );
         self.all(ops).await?;
+        Ok(Response::empty(204))
+    }
+
+    async fn set_zone(&self, r: &Request, id: &str) -> Result<Response> {
+        let zone: Zone = r.json()?;
+        if timebox_core::Zone::named(&zone.zone).is_none() {
+            return no(
+                400,
+                "bad_request",
+                "TimeBox sync does not know that time zone.",
+            );
+        }
+        let row = Row::new(space(id), "zone", &zone.zone);
+        self.db.write(vec![Op::Put(row, When::Always)]).await?;
         Ok(Response::empty(204))
     }
 

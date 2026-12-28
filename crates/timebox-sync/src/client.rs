@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use crate::wire::{
     Append, Appended, Approve, Asking, Changes, Connection, Copy, For, Link, Locked, Members,
-    NewCopy, NewSpace, Problem, Remove, MOST_PART,
+    NewCopy, NewSpace, Problem, Remove, Zone, MOST_PART,
 };
 use crate::{text, Device, Error, Keyring, Public, Recovery, Result, Stream};
 
@@ -300,6 +300,14 @@ impl Client {
         Ok(serde_json::from_slice(
             &self.post(&path, &Approve { keyring }).await?,
         )?)
+    }
+
+    /// Tells the service where the person is, such as America/Los_Angeles. Only AI services need it.
+    pub async fn set_zone(&self, zone: &str) -> Result<()> {
+        let body = serde_json::to_vec(&Zone { zone: zone.into() })?;
+        self.call(reqwest::Method::PUT, "/v1/zone", body)
+            .await
+            .map(drop)
     }
 
     pub async fn disconnect(&self, connection: &str) -> Result<()> {
