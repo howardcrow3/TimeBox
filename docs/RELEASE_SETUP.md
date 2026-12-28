@@ -11,7 +11,7 @@ Never paste a secret into a chat, an issue or a file in this repository. It is p
 | 3. First release | TimeBox 0.1.1 | After part 2 |
 | 4. Google | Sending mail, then sign-in for people other than you | Client ID and secret are in place |
 | 5. iPhone | TimeBox on your phone through TestFlight | Can start now. The build for it is not written yet |
-| 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | Set up on AWS. Three variables to add |
+| 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | **Done** |
 | 7. Sync service | The same tasks on every device | Being designed |
 
 ## 1. Signing values
@@ -73,18 +73,19 @@ Windows may still show a SmartScreen warning on the first downloads of a signed 
 
 ## 2. Check them
 
-Open [Actions](https://github.com/howardcrow3/TimeBox/actions), choose **Check release secrets** and press **Run workflow**. It signs throwaway files and publishes nothing. All three jobs should turn green:
+Open [Actions](https://github.com/howardcrow3/TimeBox/actions), choose **Check release secrets** and press **Run workflow**. It signs throwaway files and publishes nothing. All four jobs should turn green:
 
 - **Update signing key**: the key and password match, and it is the key TimeBox trusts.
 - **Mac signing**: the certificate works and Apple accepts the sign-in.
 - **Windows signing**: Azure signs a test file.
+- **Downloads**: a test file reaches dl.turtlebox.studio. This one already passes.
 
 A red job names the value that is missing or wrong. If Windows signing says 403 or "forbidden", the app registration needs the role **Artifact Signing Certificate Profile Signer** on the certificate profile.
 
 ## 3. First release
 
 1. In [Actions](https://github.com/howardcrow3/TimeBox/actions), choose **Release** and press **Run workflow**. Leave the branch as it is. The version and its notes are prepared in the code.
-2. When it finishes, the installers are on the [Releases page](https://github.com/howardcrow3/TimeBox/releases).
+2. When it finishes, the installers are at dl.turtlebox.studio and on the [Releases page](https://github.com/howardcrow3/TimeBox/releases).
 3. Install TimeBox from there on a Windows PC and on a Mac with Apple silicon. The Mac should open it with no "unidentified developer" message.
 
 From then on, installed copies find each new release by themselves. The test builds you have now need to be replaced by hand once.
@@ -136,17 +137,11 @@ Gmail sign-in on the phone needs its own Google client: in the Google Cloud cons
 
 ## 6. Downloads at dl.turtlebox.studio
 
-The AWS side was set up on Dec 28, 2026: a role that lets this repository's releases write to the `timebox/` folder at dl.turtlebox.studio, and nowhere else. To turn it on, add three more repository variables, in the same place as the Azure ones:
+Nothing to do. TimeBox's releases can write to the `timebox/` folder at dl.turtlebox.studio, and nowhere else there. This was tested on Dec 28, 2026 by writing a file and reading it back from the web. Installed copies look there for updates first, then at this repository's GitHub releases.
 
-| Variable | Value |
-|---|---|
-| `AWS_ROLE_ARN` | `arn:aws:iam::022621302198:role/turtlebox-downloads-timebox` |
-| `AWS_REGION` | `us-east-1` |
-| `DOWNLOAD_BUCKET` | `ceevee-updates-bucket-uuechmdsl0os` |
+GitHub releases only work while the repository is public, so have at least one release out **before making it private**.
 
-Without them, updates come from this repository's GitHub releases. That works only while the repository is public, so have at least one release out this way **before making it private**.
-
-The role trusts releases from the current default branch and from `main`. If the default branch is ever renamed to something else, change `TimeBoxBranch` in `infra/ceevee-updates/template.yaml` in the highturtle repository and run its download hosting workflow again.
+The permission covers releases from the current default branch and from `main`. If the default branch is ever given another name, change `TimeBoxBranch` in `infra/ceevee-updates/template.yaml` in the highturtle repository and run its download hosting workflow again.
 
 ## 7. Sync service
 
