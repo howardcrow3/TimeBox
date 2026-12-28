@@ -4,6 +4,7 @@
   import { api, type Account, type Ai, type Entry, type Item, type List } from './lib/api';
   import Connections from './lib/Connections.svelte';
   import Icon from './lib/Icon.svelte';
+  import Mark from './lib/Mark.svelte';
   import Medallion from './lib/Medallion.svelte';
   import Task from './lib/Task.svelte';
   import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, look, origin, shown, soon, sources } from './lib/tasks';
@@ -233,7 +234,7 @@
 
 <div id="shell" class={{ menu, open: view !== 'connections' && !!current }}>
   <aside id="nav" class="panel">
-    <button class="btn ico phone" aria-label="Back to the tasks" onclick={() => (menu = false)}><Icon name="arrow-left" /></button><div class="brand"><span class="mark"><Icon name="timer" size={18} duo /></span>TimeBox</div>
+    <button class="btn ico phone" aria-label="Back to the tasks" onclick={() => (menu = false)}><Icon name="arrow-left" /></button><div class="brand"><Mark />TimeBox</div>
     <nav aria-label="Main">
       {#snippet link(k: View, name: string, icon: string, count: number)}
         <button class="nav" title={name} aria-current={view === k ? 'page' : undefined} onclick={() => show(k)}>
