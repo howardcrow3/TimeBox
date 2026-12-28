@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { getVersion } from '@tauri-apps/api/app';
   import { type Account, type Ai, api } from './api';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
   import { full } from './tasks';
 
-  let { accounts, ai, now, change }: { accounts: Account[]; ai: Ai | undefined; now: number; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
+  let { accounts, ai, now, change, updates }: { accounts: Account[]; ai: Ai | undefined; now: number; updates: boolean; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
 
   let available = $state<boolean>();
   let waiting = $state(false);
@@ -13,6 +14,22 @@
   let error = $state('');
   let leaving = $state('');
   void api.googleAvailable().then((a) => (available = a));
+  let version = $state('');
+  let looked = $state('');
+  let looking = $state(false);
+  void getVersion().then((v) => (version = v));
+
+  async function look() {
+    looking = true;
+    looked = '';
+    try {
+      // The banner says what was found.
+      if (!(await api.checkUpdate())) looked = 'This is the newest version.';
+    } catch (e) {
+      looked = String(e);
+    }
+    looking = false;
+  }
 
   async function signIn() {
     waiting = true;
@@ -133,6 +150,10 @@
         <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats and projects add tasks and read your replies</div><span class="chip">Not built yet</span></div>
       </section>
     </div>
-    <p class="fine">TimeBox {import.meta.env.VITE_BUILD ? `test build ${import.meta.env.VITE_BUILD}` : 'development build'}</p>
+    <div class="fine about">
+      <span>TimeBox {version}{import.meta.env.VITE_BUILD ? `, test build ${import.meta.env.VITE_BUILD}` : ''}</span>
+      {#if updates}<button class="btn" disabled={looking} onclick={look}>{looking ? 'Checking…' : 'Check for updates'}</button>{/if}
+      <span role="status">{looked}</span>
+    </div>
   </div>
 </main>

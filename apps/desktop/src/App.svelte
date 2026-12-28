@@ -1,18 +1,22 @@
 <script lang="ts">
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
-  import { api, type Account, type Ai, type Entry, type Item, type List } from './lib/api';
+  import { api, type Account, type Ai, type Entry, type Item, type List, type Update } from './lib/api';
   import Connections from './lib/Connections.svelte';
   import Icon from './lib/Icon.svelte';
   import Mark from './lib/Mark.svelte';
   import Medallion from './lib/Medallion.svelte';
   import Task from './lib/Task.svelte';
+  import UpdateBanner from './lib/UpdateBanner.svelte';
   import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, look, origin, shown, soon, sources } from './lib/tasks';
 
   let items = $state<Item[]>([]);
   let accounts = $state<Account[]>([]);
   let ai = $state<Ai>();
   let google = $state(false);
+  /** Undefined where the app can't update itself: a phone gets updates from its app store. */
+  let update = $state<Update | null>();
+  let later = $state('');
   void api.googleAvailable().then((a) => (google = a));
   let drafting = $state<Record<string, boolean>>({});
   let lists = $state<List[]>([]);
@@ -64,6 +68,7 @@
 
   async function reload() {
     [items, lists, accounts, ai] = await Promise.all([api.items(), api.lists(), api.accounts(), api.aiStatus()]);
+    update = await api.pendingUpdate().catch(() => undefined);
     now = Date.now();
     if (selected) history = await api.history(selected);
   }
@@ -234,7 +239,8 @@
   </div>
 {/snippet}
 
-<div id="shell" class={{ menu, open: view !== 'connections' && !!current }}>
+<div id="shell" class={{ menu, open: view !== 'connections' && !!current, news: update && update.version !== later }}>
+  {#if update && update.version !== later}<UpdateBanner {update} onlater={() => (later = update!.version)} />{/if}
   <aside id="nav" class="panel">
     <button class="btn ico phone" aria-label="Back to the tasks" onclick={() => (menu = false)}><Icon name="arrow-left" /></button><div class="brand"><Mark />TimeBox</div>
     <nav aria-label="Main">
@@ -259,7 +265,7 @@
   </aside>
 
   {#if view === 'connections'}
-    <Connections {accounts} {ai} {now} {change} />
+    <Connections {accounts} {ai} {now} {change} updates={update !== undefined} />
   {:else}
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">

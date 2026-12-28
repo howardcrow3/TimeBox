@@ -1,8 +1,9 @@
 // Drives the real app, with its real database in a throwaway folder, through WebKitWebDriver (Linux).
-// Build first: npm run tauri build -- --debug --no-bundle. Then: xvfb-run -a npm run e2e
+// Build first: npm run tauri build -- --debug --no-bundle --config e2e/updates.json. Then: xvfb-run -a npm run e2e
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -13,6 +14,11 @@ const PORT = Number(process.env.PORT || 4455);
 const driver = spawn('WebKitWebDriver', [`--port=${PORT}`], {
   env: { ...process.env, XDG_DATA_HOME: data, TAURI_WEBVIEW_AUTOMATION: 'true' }, stdio: 'inherit',
 });
+// Stands in for the update server, at the address in updates.json.
+let newest;
+const updates = http.createServer((_, res) => {
+  res.writeHead(newest ? 200 : 404).end(newest && JSON.stringify({ version: newest, platforms: { 'linux-x86_64': { url: 'http://127.0.0.1:4456/none', signature: '' } } }));
+}).listen(4456, '127.0.0.1');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function call(method, url, body) {
   const r = await fetch(`http://127.0.0.1:${PORT}${url}`, { method, body: body && JSON.stringify(body) });
@@ -176,6 +182,21 @@ try {
     await click('Fix the gate');
     await sees('#right', 'Draft a reply', true);
   });
+  await step('finds an update, offers it, and says so when it does not install', async () => {
+    await click('Connections');
+    await click('Check for updates');
+    await sees('#conns', 'This is the newest version');
+    newest = '9.9.9';
+    await click('Check for updates');
+    await sees('#news', 'TimeBox 9.9.9 is available');
+    await shot('update');
+    await click('Install and restart');
+    await sees('#news', 'The update did not install');
+    await click('Later');
+    await sees('#shell', '9.9.9', true);
+    await click('For you');
+    await click('Fix the gate');
+  });
   await step('fits a phone-sized window', async () => {
     await call('POST', `${at}/window/rect`, { width: 400, height: 800 });
     await click('Back to the list');
@@ -197,5 +218,6 @@ try {
   throw e;
 } finally {
   driver.kill();
+  updates.close();
   fs.rmSync(data, { recursive: true, force: true });
 }

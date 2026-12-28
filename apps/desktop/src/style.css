@@ -195,4 +195,10 @@ body{font-size:14.5px}
 .cards progress::-webkit-progress-bar{background:var(--sunken)}
 .cards progress::-webkit-progress-value{background:var(--accent);border-radius:99px}
 .connect{margin:auto 0 0;justify-content:center}
-#conns .fine:last-child{margin:16px 2px 0}
+.about{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}#conns .about{margin:16px 2px 0}
+
+/* a newer version is out */
+#shell.news{grid-template-rows:auto minmax(0,1fr)}
+#news{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 8px 8px 16px}
+#news p{flex:1 1 240px;margin:0;color:var(--ink)}
+@media(max-width:759px){#news{margin:12px 12px 0}}

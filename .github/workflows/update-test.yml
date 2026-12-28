@@ -1,0 +1,75 @@
+# Installs TimeBox, offers it a newer version signed with a throwaway key, and checks that it installs
+# that and starts again. The only difference from a person's copy is that it doesn't wait for the press.
+name: Update test
+
+on:
+  push:
+    paths:
+      - apps/desktop/src-tauri/src/updates.rs
+      - apps/desktop/src-tauri/tauri*.json
+      - scripts/stable-json.mjs
+      - .github/workflows/update-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash, working-directory: apps/desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - run: npm ci
+      - name: Build the installed version and a newer one
+        env: { TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "", APPLE_SIGNING_IDENTITY: "-" }
+        run: |
+          npx tauri signer generate --ci -f -p "" -w key > /dev/null
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat key)"
+          node -e '
+            const fs = require("fs"), pubkey = fs.readFileSync("key.pub", "utf8").trim();
+            const plugins = { updater: { pubkey, endpoints: ["http://127.0.0.1:8123/stable.json"], dangerousInsecureTransportProtocol: true } };
+            fs.writeFileSync("old.json", JSON.stringify({ plugins }));
+            fs.writeFileSync("new.json", JSON.stringify({ plugins, version: "9.9.9" }));'
+          [ "$RUNNER_OS" = macOS ] && kind=app || kind=nsis
+          made=../../target/release/bundle
+          npx tauri build --features update-test --bundles $kind --config old.json
+          mkdir old new
+          mv $made/*/TimeBox* old/
+          npx tauri build --features update-test --bundles $kind --config src-tauri/tauri.release.conf.json --config new.json
+          mv $made/*/TimeBox* new/
+          ls old new
+          node ../../scripts/stable-json.mjs 9.9.9 new http://127.0.0.1:8123 "$(cat key.pub)" > new/stable.json
+      - name: Install the old one, open it and wait
+        run: |
+          (cd new && exec python3 -m http.server 8123 --bind 127.0.0.1) &
+          if [ "$RUNNER_OS" = macOS ]; then
+            app=/Applications/TimeBox.app
+            version() { plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist; }
+            running() { pgrep -x timebox-desktop; }
+            mv old/TimeBox.app $app; open $app
+          else
+            app="$LOCALAPPDATA\\TimeBox\\timebox-desktop.exe"
+            version() { powershell -NoProfile -Command "(Get-Item '$app').VersionInfo.ProductVersion" | tr -d '\r'; }
+            running() { powershell -NoProfile -Command "(Get-Process timebox-desktop -ErrorAction SilentlyContinue).Id" | tr -d '\r'; }
+            powershell -NoProfile -Command "Start-Process -Wait (Get-Item old/*-setup.exe) /S; Start-Process '$app'"
+          fi
+          sleep 1; first=$(running || true)
+          echo "Installed $(version), running as ${first:-nothing yet}"
+          for _ in $(seq 60); do
+            sleep 3
+            now=$(running || true); v=$(version 2>/dev/null || true)
+            if [ "$v" = 9.9.9 ] && [ -n "$now" ] && [ "$now" != "$first" ]; then
+              sleep 10
+              [ "$(running)" = "$now" ] && echo "Updated to $v and started again as $now" && exit 0
+            fi
+          done
+          echo "::error::Still ${v:-missing}, running as ${now:-nothing}"; exit 1

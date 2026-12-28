@@ -18,6 +18,19 @@ Tauri 2, a Rust core and Svelte 5, like the other Turtlebox apps.
 
 Run it from `apps/desktop`: `npm ci`, then `npm run tauri dev`. Checks: `cargo test`, `npm run check`, `npm test`. The Build workflow makes unsigned Windows and Mac installers and opens the app on a simulated iPhone. It also asks the real model about made-up emails.
 
+### Releases and updates
+
+Installed copies look for a newer release when they open and every hour, show a banner, and install it when "Install and restart" is pressed (`apps/desktop/src-tauri/src/updates.rs`).
+
+To release: raise `version` in `Cargo.toml` (nothing else holds it), add a section for it to `CHANGELOG.md`, push, then run the **Release** workflow by hand. It tests, builds, signs and publishes a GitHub release. The release's `stable.json` is what installed copies read. The **Update test** workflow checks, with a throwaway key, that a copy on Windows and on a Mac really updates itself.
+
+Repository secrets it uses, with the same values as CeeVee's (`docs/RELEASE_SETUP.md` in the ceevee repository says how to make each):
+
+- `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: required. The key signs update files, and its public half is in `tauri.conf.json`. A copy accepts nothing signed with another key, so never replace it.
+- `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`: optional. Without them macOS warns when TimeBox is first opened.
+
+Copies look at `dl.turtlebox.studio/timebox/` first and at GitHub when nothing is there. The first starts being used once the variables `AWS_ROLE_ARN`, `AWS_REGION` and `DOWNLOAD_BUCKET` are set. GitHub only works while this repository is public.
+
 ## The web version
 
 A private to-do page for everything that needs its owner: Claude sessions, Claude projects, email and their own tasks. It is a claude.ai artifact with its own database.

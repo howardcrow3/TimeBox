@@ -1,0 +1,1 @@
+{ "plugins": { "updater": { "endpoints": ["http://127.0.0.1:4456/stable.json"] } } }

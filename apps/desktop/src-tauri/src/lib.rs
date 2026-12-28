@@ -2,6 +2,8 @@
 mod ai;
 mod mail;
 mod secrets;
+#[cfg(desktop)]
+mod updates;
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -115,18 +117,22 @@ pub fn run() {
     let app = tauri::Builder::default();
     // First, so a second launch shows the window that is already open and stops there.
     #[cfg(desktop)]
-    let app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-        }
-    }));
+    let app = app
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build());
     app.plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.manage(Tasks(open(app)));
             app.manage(ai::open(app)?);
             app.manage(mail::Mail::default());
             mail::start(app.handle());
+            #[cfg(desktop)]
+            updates::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -156,7 +162,13 @@ pub fn run() {
             ai::ai_stop,
             ai::ai_turn_off,
             ai::draft_reply,
-            ai::save_draft
+            ai::save_draft,
+            #[cfg(desktop)]
+            updates::pending_update,
+            #[cfg(desktop)]
+            updates::check_update,
+            #[cfg(desktop)]
+            updates::install_update
         ])
         .run(tauri::generate_context!())
         .expect("TimeBox could not start");

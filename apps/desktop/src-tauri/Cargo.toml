@@ -15,10 +15,13 @@ tauri-build = { version = "2", features = [] }
 [features]
 # The local model's engine. Needs cmake and clang to build.
 llama = ["timebox-ai/llama"]
+# Installs an update without being asked, for the test that goes from one version to the next.
+update-test = []
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 timebox-ai = { path = "../../../crates/timebox-ai" }
@@ -29,6 +32,7 @@ tokio = { version = "1", features = ["sync", "time"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 
 [lints]
 workspace = true
