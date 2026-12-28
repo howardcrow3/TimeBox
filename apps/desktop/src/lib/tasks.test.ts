@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Item } from './api';
-import { boxes, bucket, dueFrom, dueText, group, look, morning, shown, sources } from './tasks';
+import { boxes, bucket, dueFrom, dueText, group, look, morning, shown, sources, trialText } from './tasks';
 
 const NOW = new Date(2026, 0, 15, 12).getTime();
 const HOUR = 36e5;
 const item = (o: Partial<Item>): Item => ({
   id: 'x', title: 'T', ask: '', kind: 'own', service: '', reference: '', project: '', from: '', url: '', icon: '', state: 'open',
-  priority: 3, due: null, allDay: false, repeat: null, list: null, steps: [], snoozeUntil: null, options: [], draft: null, createdAt: 0, activityAt: 0, doneAt: null, ...o,
+  priority: 3, due: null, allDay: false, repeat: null, list: null, steps: [], snoozeUntil: null, options: [], draft: null, createdAt: 0, activityAt: 0, doneAt: null, shared: false, ...o,
 });
 
 describe('where a task shows', () => {
@@ -71,4 +71,10 @@ it('names the due day', () => {
   expect(on('2026-01-16', '09:00')).toBe('Tomorrow, 9:00 AM');
   expect(on('2026-01-17')).toBe('Saturday');
   expect(on('2026-01-14')).toBe('Was due Jan 14');
+});
+
+it('says how much of the trial is left', () => {
+  expect(trialText({ daysLeft: 14, ended: false })).toBe('Trial · 14 days left');
+  expect(trialText({ daysLeft: 1, ended: false })).toBe('Trial · 1 day left');
+  expect(trialText({ daysLeft: 0, ended: true })).toBe('Trial ended');
 });

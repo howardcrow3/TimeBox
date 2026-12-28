@@ -50,6 +50,7 @@ things! {
     ];
     Step "step" "steps" "item_id" ["item_id" "title" "done" "created_at"];
     Entry "entry" "entries" "item_id" ["item_id" "at" "who" "name" "text"];
+    Member "member" "members" "created_at" ["role" "name" "keys" "created_at"];
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -355,6 +356,9 @@ fn show(conn: &Connection, kind: Thing, id: &str) -> rusqlite::Result<()> {
         Thing::List if !exists => {
             conn.execute("INSERT INTO lists VALUES (?1, '', 0)", [id])?;
         }
+        Thing::Member if !exists => {
+            conn.execute("INSERT INTO members VALUES (?1, '', '', '', 0)", [id])?;
+        }
         Thing::Step if !exists => {
             conn.execute(
                 "INSERT INTO steps (id, item_id, title) VALUES (?1, ?2, '')",
@@ -523,6 +527,26 @@ mod tests {
         }
         let names = b.lists().unwrap().into_iter().skip(2).map(|l| l.name);
         assert_eq!(names.collect::<Vec<_>>(), quick);
+    }
+
+    #[test]
+    fn every_device_knows_who_is_in() {
+        let (a, b) = (device("a"), device("b"));
+        a.add_member("1", "device", "New device", "k").unwrap();
+        a.add_member("2", "ai", "Claude", "k").unwrap();
+        b.apply(&all(&a)).unwrap();
+        b.add_member("1", "device", "Laptop", "not this").unwrap();
+        b.remove_member("2").unwrap();
+        a.apply(&all(&b)).unwrap();
+        let m = a.members().unwrap();
+        assert_eq!(
+            (m.len(), m[0].name.as_str(), m[0].keys.as_str()),
+            (1, "Laptop", "k")
+        );
+        assert_eq!(m, b.members().unwrap());
+        assert!(a.outgoing(Scope::Shared, 0).unwrap().0.is_empty());
+        b.forget_members().unwrap();
+        assert!(b.members().unwrap().is_empty() && all(&b).is_empty());
     }
 
     #[test]

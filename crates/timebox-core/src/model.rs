@@ -73,6 +73,19 @@ pub struct Item {
     pub created_at: i64,
     pub activity_at: i64,
     pub done_at: Option<i64>,
+    /// AI services the person let in can see it from elsewhere.
+    pub shared: bool,
+}
+
+/// Someone who shares the tasks. `keys` is for the sync client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Member {
+    pub id: String,
+    /// `device`, `recovery` or `ai`.
+    pub role: String,
+    pub name: String,
+    pub keys: String,
+    pub since: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -64,6 +64,8 @@ pub fn accounts(tasks: State<Tasks>) -> Answer<Vec<Account>> {
 /// Sign in with Google in the browser, then save the account and look for tasks in it.
 #[tauri::command]
 pub async fn connect_google(app: AppHandle, mail: State<'_, Mail>) -> Answer<()> {
+    let tasks = app.state::<Tasks>();
+    tasks.store()?.may_change().map_err(text)?;
     sign_in(&app, &mail, secrets::get(SENDS).is_some(), None).await?;
     // The sign-in is saved. How the first look goes shows with the account.
     let _ = check(&app).await;
@@ -169,7 +171,11 @@ pub async fn check(app: &AppHandle) -> Answer<()> {
     let mail = app.state::<Mail>();
     let _one = mail.checking.lock().await;
     let tasks = app.state::<Tasks>();
-    let accounts = tasks.store()?.accounts().map_err(text)?;
+    let accounts = {
+        let store = tasks.store()?;
+        store.may_change().map_err(text)?;
+        store.accounts().map_err(text)?
+    };
     // While the local model is still going through the last emails, it gets no new ones.
     let reader = ai::reader(app);
     let mut unread = vec![];
@@ -289,7 +295,12 @@ pub async fn send_reply(
 ) -> Answer<Item> {
     let _one = mail.sending.lock().await;
     let (from, thread) = mailbox(&tasks, &id)?;
-    let draft = tasks.store()?.item(&id).map_err(text)?.draft;
+    let draft = {
+        let store = tasks.store()?;
+        // Before it is sent, not after.
+        store.may_change().map_err(text)?;
+        store.item(&id).map_err(text)?.draft
+    };
     let draft = draft.ok_or("There is no reply to send.")?;
     let (gmail, _) = gmail(&from).await?;
     let letter = Letter::answering(&gmail, &thread)

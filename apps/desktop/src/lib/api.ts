@@ -7,6 +7,12 @@ export type Recipients = { to: { name: string; address: string }[]; from: string
 export type Claude = { desktop: boolean; on: boolean; command: string };
 /** What TimeBox does on a computer while its window is closed. */
 export type Desk = { reminders: boolean; login: boolean };
+/** `code` is shown while this device waits for another one to let it in. */
+export type Sync = {
+  on: boolean; code: string | null; syncedAt: number | null; problem: string; leftOut: boolean; address: string;
+  members: { id: string; role: 'device' | 'ai'; name: string; since: number; here: boolean }[];
+};
+export type Trial = { daysLeft: number; ended: boolean };
 export type Update = { version: string };
 export type Repeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
 export type Step = { id: string; title: string; done: boolean };
@@ -37,6 +43,8 @@ export type Item = {
   createdAt: number;
   activityAt: number;
   doneAt: number | null;
+  /** AI services the person let in can see it from elsewhere. */
+  shared: boolean;
 };
 
 export const api = {
@@ -51,6 +59,22 @@ export const api = {
   addStep: (id: string, title: string) => invoke<void>('add_step', { id, title }),
   checkStep: (step: string, done: boolean) => invoke<void>('check_step', { step, done }),
   removeStep: (step: string) => invoke<void>('delete_step', { step }),
+  share: (id: string, on: boolean) => invoke<void>('share', { id, on }),
+  trial: () => invoke<Trial>('trial'),
+  /** Gives back the name of the file in Downloads. Not on a phone. */
+  export: () => invoke<string>('export'),
+  syncStatus: () => invoke<Sync>('sync_status'),
+  syncStart: () => invoke<string>('sync_start'),
+  syncAsk: () => invoke<void>('sync_ask'),
+  syncStopAsking: () => invoke<void>('sync_stop_asking'),
+  syncRecover: (code: string) => invoke<void>('sync_recover', { code }),
+  syncAdd: (code: string) => invoke<void>('sync_add', { code }),
+  syncRemove: (id: string) => invoke<void>('sync_remove', { id }),
+  syncLeave: () => invoke<void>('sync_leave'),
+  syncEnd: () => invoke<void>('sync_end'),
+  aiAsking: (code: string) => invoke<{ name: string; site: string }>('ai_asking', { code }),
+  aiConnect: () => invoke<void>('ai_connect'),
+  aiDisconnect: (id: string) => invoke<void>('ai_disconnect', { id }),
   lists: () => invoke<List[]>('lists'),
   addList: (name: string) => invoke<List>('add_list', { name }),
   removeList: (id: string) => invoke<void>('delete_list', { id }),

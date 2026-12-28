@@ -1,49 +1,15 @@
 //! The real client against the real service over HTTP. Set TABLE, BUCKET and AWS_ENDPOINT_URL to run it
 //! against a stand-in for AWS instead of memory, or SYNC_SITE to check the one that is live. Each test
 //! deletes what it made.
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+mod running;
 
+use running::Running;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use timebox_sync::wire::MOST_PART;
 use timebox_sync::{text, Client, Device, Error, Keyring, Stream};
 
-struct Running(Option<Child>, String);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if let Some(child) = &mut self.0 {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
 impl Running {
-    async fn new() -> Self {
-        if let Ok(site) = std::env::var("SYNC_SITE") {
-            return Self(None, site);
-        }
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = free.local_addr().unwrap().to_string();
-        drop(free);
-        let site = format!("http://{at}");
-        let child = Command::new(env!("CARGO_BIN_EXE_timebox-service"))
-            .envs([("LISTEN", &at), ("SITE", &site)])
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let s = Self(Some(child), site);
-        for _ in 0..100 {
-            if reqwest::get(format!("{}/health", s.1)).await.is_ok() {
-                return s;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("the service did not start");
-    }
-
     fn device(&self) -> Client {
         Client::new(&self.1, Device::new()).unwrap()
     }

@@ -43,7 +43,7 @@ What this does not stop: someone who runs the service together with a device tha
 
 ## What a change is
 
-A batch is the JSON of `Vec<timebox_core::Change>` from `Store::outgoing`, and a full copy is the JSON of `Store::everything`. `timebox-core/src/sync.rs` has the merge rules. Nothing that came from an email is in either.
+A batch is the JSON of `Vec<timebox_core::Change>` from `Store::outgoing`, and a full copy is the JSON of `Store::everything`. `timebox-core/src/sync.rs` has the merge rules. Nothing that came from an email is in either. A kind of its own, `member`, holds who is in: every device keeps that list itself and uses it, not the service's, to lock a new keyring when one is removed.
 
 ## Claude
 

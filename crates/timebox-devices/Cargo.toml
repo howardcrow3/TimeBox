@@ -1,0 +1,17 @@
+[package]
+name = "timebox-devices"
+description = "Keeps this device's tasks the same as those on the person's other devices, through timebox-sync."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+iana-time-zone = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+timebox-core = { path = "../timebox-core" }
+timebox-sync = { path = "../timebox-sync", features = ["client"] }
+
+[lints]
+workspace = true

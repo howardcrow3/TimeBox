@@ -10,12 +10,15 @@ A to-do app for everything that needs its owner. It works on its own with tasks 
 Tauri 2, a Rust core and Svelte 5, like the other Turtlebox apps.
 
 - `crates/timebox-core`: tasks, history, lists, steps, repeats and the SQLite database. No screens and no network.
+- The 14-day trial is in `crates/timebox-core/src/trial.rs`: `TRIAL_DAYS` is its length and after it the app is view only (`may_change`). There is no price or licence yet.
 - `crates/timebox-google`: Google sign-in and Gmail. Starred conversations become tasks, and replies are sent from them.
 - `crates/timebox-ai`: the local model Turtlebox apps share (`docs/SHARED_MODELS.md` in the ceevee repository). It looks for tasks in new mail and drafts replies, on this computer only. The engine is behind the `llama` feature, which needs cmake and clang: `npm run tauri dev -- --features llama`.
 - `crates/timebox-mcp`: the connector for Claude and other AI apps on the same computer (MCP over stdio). They start `TimeBox --mcp` themselves. It can't delete anything, send email or read the text of emails.
+- `crates/timebox-sync` and `service`: locking changes and passing them between devices, and the service in between (`docs/SYNC.md`).
+- `crates/timebox-devices`: decides what goes to the other devices and when, and takes in what they changed. Its tests are in `service/tests/devices.rs`.
 - `apps/desktop/src-tauri`: the window and the commands the screens call. The same code builds for iOS.
 - `apps/desktop/src`: the screens. `lib/tasks.ts` decides what shows where.
-- `apps/desktop/e2e/app.mjs`: drives the real app with a throwaway database (Linux).
+- `apps/desktop/e2e/app.mjs`: drives the real app with a throwaway database (Linux). `e2e/sync.mjs` does it with two of them, the real sync service and a stand-in for Claude.
 
 Run it from `apps/desktop`: `npm ci`, then `npm run tauri dev`. Checks: `cargo test`, `npm run check`, `npm test`. The Build workflow makes unsigned Windows and Mac installers and opens the app on a simulated iPhone. It also asks the real model about made-up emails.
 

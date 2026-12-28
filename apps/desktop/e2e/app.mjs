@@ -1,88 +1,21 @@
-// Drives the real app, with its real database in a throwaway folder, through WebKitWebDriver (Linux).
+// One computer, used the way a person would.
 // Build first: npm run tauri build -- --debug --no-bundle --config e2e/updates.json. Then: xvfb-run -a npm run e2e
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
+import { computer, step } from './driver.mjs';
 
-const app = path.resolve('../../target/debug/timebox-desktop');
-const data = fs.mkdtempSync(path.join(os.tmpdir(), 'timebox-e2e-'));
-const shots = process.env.SHOTS;
-const PORT = Number(process.env.PORT || 4455);
-const env = { ...process.env, XDG_DATA_HOME: data, XDG_CONFIG_HOME: path.join(data, 'config'), TAURI_WEBVIEW_AUTOMATION: 'true' };
+const { env, launch, quit, call, run, click, type, set, sees, shot, add, end } = computer(Number(process.env.PORT || 4455));
 const claude = path.join(env.XDG_CONFIG_HOME, 'Claude');
 fs.mkdirSync(claude, { recursive: true });
-const driver = spawn('WebKitWebDriver', [`--port=${PORT}`], {
-  env, stdio: 'inherit',
-});
+fs.writeFileSync(path.join(env.XDG_CONFIG_HOME, 'user-dirs.dirs'), `XDG_DOWNLOAD_DIR="${env.XDG_DATA_HOME}"\n`);
 // Stands in for the update server, at the address in updates.json.
 let newest;
 const updates = http.createServer((_, res) => {
   res.writeHead(newest ? 200 : 404).end(newest && JSON.stringify({ version: newest, platforms: { 'linux-x86_64': { url: 'http://127.0.0.1:4456/none', signature: '' } } }));
 }).listen(4456, '127.0.0.1');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function call(method, url, body) {
-  const r = await fetch(`http://127.0.0.1:${PORT}${url}`, { method, body: body && JSON.stringify(body) });
-  const { value } = await r.json();
-  if (value?.error) throw new Error(`${value.error}: ${value.message}`);
-  return value;
-}
-let at = '';
-async function launch() {
-  for (let n = 0; ; n++) {
-    try {
-      const s = await call('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: app } } } });
-      at = `/session/${s.sessionId}`;
-      return;
-    } catch (e) {
-      if (n > 20) throw e;
-      await sleep(250);
-    }
-  }
-}
-const quit = () => call('DELETE', at);
-const run = (script, ...args) => call('POST', `${at}/execute/sync`, { script, args });
-/** Waits for one visible element, by what a person would call it. */
-async function find(name, tag = 'button,a,input,select,textarea,summary') {
-  for (let n = 0; n < 40; n++) {
-    const el = await run(
-      `const [name, tag] = arguments;
-       const said = (e) => (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || e.placeholder || '').trim();
-       const all = [...document.querySelectorAll(tag)].filter((e) => e.getClientRects().length);
-       return all.find((e) => said(e) === name) || all.find((e) => said(e).startsWith(name)) || null`, name, tag);
-    if (el) return Object.values(el)[0];
-    await sleep(50);
-  }
-  throw new Error(`"${name}" never appeared. On screen:\n${await run('return document.body.innerText')}`);
-}
-const click = async (name) => call('POST', `${at}/element/${await find(name)}/click`, {});
-const type = async (name, text) => call('POST', `${at}/element/${await find(name, 'input,textarea')}/value`, { text: text.replace('\n', '\uE007') });
-/** Date, time and select boxes, whose own pop-ups a driver can't use. */
-const set = async (name, value) => {
-  await run(`arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('change', { bubbles: true }))`,
-    { 'element-6066-11e4-a52e-4f735466cecf': await find(name) }, value);
-};
-async function sees(where, text, not = false) {
-  let now = '';
-  for (let n = 0; n < 80; n++) {
-    now = await run(`return document.querySelector(arguments[0])?.innerText ?? ''`, where);
-    if (now.includes(text) !== not) return;
-    await sleep(50);
-  }
-  assert.fail(`${where} ${not ? 'still shows' : 'does not show'} "${text}":\n${now}`);
-}
-async function shot(name) {
-  if (!shots) return;
-  await sleep(300);
-  fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(await call('GET', `${at}/screenshot`), 'base64'));
-}
-async function add(title) {
-  await click('Add a task');
-  await type('New task', `${title}\n`);
-  await sees('.row.on', title);
-}
 /** Asks the connector one thing, started the way Claude's settings say. */
 async function asClaude(name, args) {
   const { command, args: flags } = JSON.parse(fs.readFileSync(path.join(claude, 'claude_desktop_config.json'))).mcpServers.timebox;
@@ -94,7 +27,6 @@ async function asClaude(name, args) {
   assert.ok(!result.isError, result.content[0].text);
   return JSON.parse(result.content[0].text);
 }
-const step = async (name, f) => { await f(); console.log('ok  ', name); };
 
 try {
   await launch();
@@ -242,7 +174,7 @@ try {
     await click('Fix the gate');
   });
   await step('fits a phone-sized window', async () => {
-    await call('POST', `${at}/window/rect`, { width: 400, height: 800 });
+    await call('POST', `/window/rect`, { width: 400, height: 800 });
     await click('Back to the list');
     await sees('#left h1', 'For you');
     await shot('phone-list');
@@ -255,13 +187,43 @@ try {
     await click('Home');
     await sees('#left h1', 'Home');
   });
+  await step('exports every task to a file', async () => {
+    await call('POST', `/window/rect`, { width: 1300, height: 860 });
+    await click('Connections');
+    await sees('#conns', '14 days left in your free trial');
+    await click('Export my tasks');
+    await sees('#conns', 'Saved in your Downloads folder');
+    const file = fs.readdirSync(env.XDG_DATA_HOME).find((f) => f.endsWith('.csv'));
+    const table = fs.readFileSync(path.join(env.XDG_DATA_HOME, file), 'utf8');
+    assert.match(table, /"Fix the gate".*The left hinge is the broken one/s);
+    await shot('trial');
+  });
+  await step('after 14 days it is view only', async () => {
+    await quit();
+    const kept = path.join(env.XDG_DATA_HOME, 'studio.turtlebox.timebox', 'test-keychain', 'trial start');
+    fs.writeFileSync(kept, String(Number(fs.readFileSync(kept)) - 14 * 864e5));
+    await launch();
+    await sees('#nav', 'Trial ended');
+    await click('Add a task');
+    await sees('#left', 'Your 14-day trial has ended');
+    await assert.rejects(asClaude('add_task', { title: 'One more' }), /trial has ended/);
+    await click('Fix the gate');
+    await sees('.talk', 'The left hinge is the broken one');
+    assert.equal(await run(`return document.querySelectorAll('#right :is(button,input,select,textarea):not(:disabled):not(#back)').length`), 0);
+    await run(`document.querySelector('.tick').click()`);
+    await sees('#toast', 'Marked done', true);
+    await sees('#list', 'Fix the gate');
+    await shot('view-only');
+    await click('Connections');
+    await sees('#conns', 'TimeBox is view only');
+    await shot('trial-ended');
+  });
   await quit();
   console.log('All passed');
 } catch (e) {
   await shot('failed').catch(() => {});
   throw e;
 } finally {
-  driver.kill();
+  end();
   updates.close();
-  fs.rmSync(data, { recursive: true, force: true });
 }

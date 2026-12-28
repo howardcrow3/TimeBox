@@ -115,6 +115,7 @@ summary::-webkit-details-marker{display:none}
 #conns h1{font-size:22px;letter-spacing:-.02em}
 #conns>div>p{color:var(--muted);font-size:13px;margin:5px 0 18px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.cards>div{display:grid;gap:18px}
 .cards section{padding:14px 20px 16px}
 .cards h2{font-size:15px;margin-bottom:6px}
 .mic{display:inline-flex;align-items:center;gap:6px;min-width:36px;height:36px;justify-content:center;border:0;border-radius:10px;padding:0 9px;background:none;color:var(--muted);font-size:12px;cursor:pointer}
@@ -198,6 +199,7 @@ body{font-size:14.5px}
 .cards progress::-webkit-progress-bar{background:var(--sunken)}
 .cards progress::-webkit-progress-value{background:var(--accent);border-radius:99px}
 .connect{margin:auto 0 0;justify-content:center}
+#nav nav~.trial{margin-top:auto;color:var(--muted)}#nav .connect~.trial{margin-top:4px}#nav .trial.soon{color:var(--danger)}
 .about{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}#conns .about{margin:16px 2px 0}
 
 /* a newer version is out */
@@ -205,3 +207,10 @@ body{font-size:14.5px}
 #news{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 8px 8px 16px}
 #news p{flex:1 1 240px;margin:0;color:var(--ink)}
 @media(max-width:759px){#news{margin:12px 12px 0}}
+.code input{flex:1 1 180px;min-width:0;height:36px;border:0;border-radius:10px;padding:0 12px;background:var(--sunken);box-shadow:var(--well);color:var(--ink);text-transform:uppercase;font-variant-numeric:tabular-nums}
+.code input::placeholder{text-transform:none}
+.secret{margin:10px 0;padding:12px;border-radius:10px;background:var(--sunken);font:600 17px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-align:center;text-wrap:balance;user-select:all;-webkit-user-select:all;overflow-wrap:break-word}
+.who>span{flex:1 1 180px}.who b{color:var(--ink);font-weight:600}
+.cards code{font:12px ui-monospace,monospace;color:var(--ink);user-select:all;-webkit-user-select:all;overflow-wrap:anywhere}
+.facts .share{display:flex;align-items:center;gap:8px;align-self:end;min-height:36px;color:var(--ink)}.facts .share input{width:18px;height:18px;padding:0;box-shadow:none;accent-color:var(--accent)}
+@media (max-width:759px){.code input{height:44px;font-size:16px}}

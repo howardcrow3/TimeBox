@@ -1,7 +1,7 @@
 <script lang="ts">
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
-  import { api, type Account, type Ai, type Entry, type Item, type List, type Update } from './lib/api';
+  import { api, type Account, type Ai, type Entry, type Item, type List, type Sync, type Trial, type Update } from './lib/api';
   import Connections from './lib/Connections.svelte';
   import Icon from './lib/Icon.svelte';
   import Mark from './lib/Mark.svelte';
@@ -9,13 +9,17 @@
   import Medallion from './lib/Medallion.svelte';
   import Task from './lib/Task.svelte';
   import UpdateBanner from './lib/UpdateBanner.svelte';
-  import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, joined, look, origin, shown, soon, sources } from './lib/tasks';
+  import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, joined, look, origin, shown, soon, sources, trialText } from './lib/tasks';
 
   let items = $state<Item[]>([]);
   let accounts = $state<Account[]>([]);
   let ai = $state<Ai>();
   /** Undefined on a phone. */
   let voice = $state<Ai>();
+  let sync = $state<Sync>();
+  let trial = $state<Trial>();
+  /** View only. */
+  const locked = $derived(!!trial?.ended);
   let google = $state(false);
   /** Undefined where the app can't update itself: a phone gets updates from its app store. */
   let update = $state<Update | null>();
@@ -70,7 +74,7 @@
   }
 
   async function reload() {
-    [items, lists, accounts, ai] = await Promise.all([api.items(), api.lists(), api.accounts(), api.aiStatus()]);
+    [items, lists, accounts, ai, sync, trial] = await Promise.all([api.items(), api.lists(), api.accounts(), api.aiStatus(), api.syncStatus(), api.trial()]);
     voice = await api.voiceStatus().catch(() => undefined);
     update = await api.pendingUpdate().catch(() => undefined);
     now = Date.now();
@@ -197,7 +201,7 @@
       const at = list.findIndex((i) => i.id === selected) + (e.key === 'j' ? 1 : -1);
       const to = list[Math.max(0, Math.min(list.length - 1, at))];
       if (to) void select(to.id);
-    } else if (e.key === 'x' && current && current.state !== 'done') void finish(current);
+    } else if (e.key === 'x' && current && !locked && current.state !== 'done') void finish(current);
   }
 
   async function start() {
@@ -224,7 +228,7 @@
 {#snippet row(i: Item)}
   <div class={['row', { on: i.id === selected }]}>
   {#if i.kind === 'own'}
-    <button class={['tick', { ticked: i.state === 'done' }]} aria-label={i.state === 'done' ? `Reopen ${i.title}` : `Mark ${i.title} done`}
+    <button disabled={locked} class={['tick', { ticked: i.state === 'done' }]} aria-label={i.state === 'done' ? `Reopen ${i.title}` : `Mark ${i.title} done`}
       onclick={() => (i.state === 'done' ? void change(() => api.reopen(i.id)) : void finish(i))}><Icon name="check" size={14} /></button>
   {/if}
   <button class="pick" aria-current={i.id === selected} onclick={() => select(i.id)}>
@@ -258,18 +262,21 @@
       {#each lists as l (l.id)}{@render link(`list:${l.id}`, l.name, 'list', items.filter((i) => inView(i, `list:${l.id}`, now)).length)}{/each}
       {#if naming}
         <form class="slot" onsubmit={addList}><input placeholder="List name" aria-label="List name" autocomplete="off" bind:this={listBox} bind:value={listName} onblur={() => !listName.trim() && (naming = false)} /></form>
-      {:else}<button class="nav" title="New list" onclick={nameList}><Icon name="plus" size={17} /><span>New list</span></button>{/if}
+      {:else if !locked}<button class="nav" title="New list" onclick={nameList}><Icon name="plus" size={17} /><span>New list</span></button>{/if}
       {#if from.length}<div class="lbl">Where it came from</div>{/if}
       {#each from as [k, name, icon] (k)}{@render link(`from:${k}`, name, icon, items.filter((i) => inView(i, `from:${k}`, now)).length)}{/each}
       {@render link('connections', 'Connections', 'plugs', 0)}
     </nav>
-    {#if google && loaded && !accounts.length && view !== 'connections'}
+    {#if google && !locked && loaded && !accounts.length && view !== 'connections'}
       <button class="btn connect" onclick={() => show('connections')}><Icon name="envelope" size={16} />Connect Gmail</button>
+    {/if}
+    {#if trial}
+      <button class={['nav', 'trial', { soon: trial.daysLeft <= 3 }]} title={trialText(trial)} onclick={() => show('connections')}><Icon name="timer" size={17} /><span>{trialText(trial)}</span></button>
     {/if}
   </aside>
 
   {#if view === 'connections'}
-    <Connections {accounts} {ai} {voice} {now} {change} updates={update !== undefined} />
+    <Connections {accounts} {ai} {voice} {sync} {trial} {now} {change} updates={update !== undefined} />
   {:else}
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">
@@ -279,7 +286,9 @@
         <button class="btn ico phone" aria-label="Lists and connections" onclick={() => (menu = true)}><Icon name="list" /></button>
       </div>
       {#if finding}<div class="slot"><input type="search" placeholder="Search tasks" aria-label="Search tasks" bind:this={findBox} bind:value={search} /></div>{/if}
-      {#if adding}
+      {#if adding && locked}
+        <p class="slot fine">Your 14-day trial has ended, so TimeBox is view only. You can still look at everything and export it.</p>
+      {:else if adding}
         <form class="slot" onsubmit={add}>
           <input placeholder="What needs doing?" aria-label="New task" autocomplete="off" bind:this={addBox} bind:value={title} />
           <div class="acts"><button class="btn" type="submit">Add to my list</button>{#if voice?.on}<Mic onsaid={(t) => { title = joined(title, t.replace(/\.$/, '')); addBox?.focus(); }} onproblem={say} />{/if}</div>
@@ -298,7 +307,7 @@
         {:else}
           {#each list as i (i.id)}{@render row(i)}{/each}
         {/if}
-        {#if view.startsWith('list:')}
+        {#if view.startsWith('list:') && !locked}
           <p class="drop">
             {#if dropping}<span>Delete this list? Its tasks stay.</span>
               <button class="btn" onclick={async () => { const id = view.slice(5); if (await change(() => api.removeList(id))) show('you'); }}>Delete</button><button class="btn" onclick={() => (dropping = false)}>Keep it</button>
@@ -310,7 +319,7 @@
     {#if current}
       {#key current.id}
       <Task
-        item={current} canSpeak={!!voice?.on} onproblem={say} {history} {lists} {now} canDraft={!!ai?.on} drafting={!!drafting[current.id]}
+        item={current} {locked} canSpeak={!!voice?.on} onproblem={say} {history} {lists} {now} canDraft={!!ai?.on} drafting={!!drafting[current.id]}
         ondraft={() => draft(current.id)}
         onsavedraft={(body) => change(() => api.saveDraft(current.id, body))}
         onsent={async (to) => {
@@ -318,6 +327,7 @@
           await reload();
           say(`Sent to ${to}, and marked done`, () => void change(() => api.reopen(id)).then((ok) => void (ok && select(id))));
         }}
+        online={!!sync?.members.some((m) => m.role === 'ai')} onshare={(on) => change(() => api.share(current.id, on))}
         bind:typed={() => typed[selected] ?? '', (v) => (typed[selected] = v)}
         onback={() => select('')}
         onnote={(text) => change(() => api.note(current.id, text))}

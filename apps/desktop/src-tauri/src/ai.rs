@@ -154,6 +154,7 @@ pub async fn draft_reply(
 ) -> Answer<()> {
     let (item, letters) = {
         let store = tasks.store()?;
+        store.may_change().map_err(text)?;
         let letters: Vec<Letter> = store
             .history(&id)
             .map_err(text)?

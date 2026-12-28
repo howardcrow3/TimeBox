@@ -2,6 +2,13 @@
 
 The Release workflow puts the section of the version it releases on the release's page.
 
+## 0.1.2
+
+- Keep the same tasks on all your computers. They are locked before they leave, so only your devices can read them, and nothing your emails say is sent. Turn it on under Connections, and keep the recovery code it shows.
+- Connect Claude on the web and your phone. It sees the tasks it adds and the ones you share with it.
+- TimeBox is free to try for 14 days, counted from the first time you open this version. The days left are at the bottom of the side bar. After that TimeBox is view only: you can still look at everything and export it.
+- Export every task, with its history, as a table for Excel, Numbers or Google Sheets. It is under Connections.
+
 ## 0.1.1
 
 The first release: your own tasks, lists, steps and repeats, and Gmail emails you star. Everything is kept on your computer. New since the test builds:

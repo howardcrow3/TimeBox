@@ -6,6 +6,8 @@ mod claude;
 mod desk;
 mod mail;
 mod secrets;
+mod sync;
+mod trial;
 #[cfg(desktop)]
 mod updates;
 #[cfg(desktop)]
@@ -95,6 +97,12 @@ fn delete_step(tasks: State<Tasks>, step: &str) -> Answer<()> {
     tasks.store()?.delete_step(step).map_err(text)
 }
 
+/// Lets AI services that were let in from elsewhere see a task, or stops that.
+#[tauri::command]
+fn share(tasks: State<Tasks>, id: &str, on: bool) -> Answer<()> {
+    tasks.store()?.share(id, on).map_err(text)
+}
+
 #[tauri::command]
 fn lists(tasks: State<Tasks>) -> Answer<Vec<List>> {
     tasks.store()?.lists().map_err(text)
@@ -135,9 +143,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build());
     app.plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            app.manage(Tasks(open(app)));
+            let tasks = Tasks(open(app));
+            // Without a keychain the start is only in the database.
+            let _ = trial::start(&tasks);
+            app.manage(tasks);
             app.manage(ai::open(app)?);
             app.manage(mail::Mail::default());
+            app.manage(sync::Sync::default());
             #[cfg(desktop)]
             app.manage(voice::open(app)?);
             // Only now, because its first questions need all of the above.
@@ -145,6 +157,7 @@ pub fn run() {
                 tauri::WebviewWindowBuilder::from_config(app, window)?.build()?;
             }
             mail::start(app.handle());
+            sync::start(app.handle());
             #[cfg(any(windows, target_os = "macos"))]
             desk::stay(app)?;
             #[cfg(desktop)]
@@ -170,6 +183,22 @@ pub fn run() {
             lists,
             add_list,
             delete_list,
+            share,
+            trial::trial,
+            #[cfg(desktop)]
+            trial::export,
+            sync::sync_status,
+            sync::sync_start,
+            sync::sync_ask,
+            sync::sync_stop_asking,
+            sync::sync_recover,
+            sync::sync_add,
+            sync::sync_remove,
+            sync::sync_leave,
+            sync::sync_end,
+            sync::ai_asking,
+            sync::ai_connect,
+            sync::ai_disconnect,
             mail::google_available,
             mail::connect_google,
             mail::cancel_google,

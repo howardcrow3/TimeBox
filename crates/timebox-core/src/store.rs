@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
-    repeat, Account, Draft, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who, Zone,
+    repeat, Account, Draft, Edit, Entry, Item, Kind, List, Member, NewItem, Repeat, State, Step,
+    Who, Zone,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -18,6 +19,8 @@ pub enum StoreError {
     Empty,
     #[error("this database was made by a newer version of TimeBox")]
     TooNew,
+    #[error("the {days}-day trial has ended, so TimeBox is view only. You can still look at everything and export it", days = crate::TRIAL_DAYS)]
+    TrialEnded,
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -109,6 +112,7 @@ CREATE TABLE settings (
 ) STRICT;
 ",
     include_str!("migrations/5.sql"),
+    include_str!("migrations/6.sql"),
 ];
 
 pub struct Store {
@@ -209,6 +213,7 @@ impl Store {
     /// existing task brought up to date instead, so checking twice never makes two tasks. What the
     /// person may have set (title, star, date, done) is left as it is, and so is a draft unless there is a new one.
     pub fn put(&self, new: &NewItem) -> Result<Item> {
+        self.may_change()?;
         let title = new.title.trim();
         if title.is_empty() {
             return Err(StoreError::Empty);
@@ -353,6 +358,7 @@ impl Store {
     }
 
     pub fn set_draft(&self, id: &str, draft: Option<&Draft>) -> Result<()> {
+        self.may_change()?;
         self.change(
             "UPDATE items SET draft = ?2 WHERE id = ?1",
             id,
@@ -403,6 +409,7 @@ impl Store {
     }
 
     pub fn add_entry(&self, id: &str, who: Who, name: &str, text: &str) -> Result<()> {
+        self.may_change()?;
         let text = text.trim();
         if text.is_empty() {
             return Err(StoreError::Empty);
@@ -426,6 +433,7 @@ impl Store {
 
     /// Marks a task done. A repeating one is followed by a fresh copy due the next time.
     pub fn finish(&self, id: &str) -> Result<()> {
+        self.may_change()?;
         let now = now();
         let was = self.item(id)?;
         if was.state == State::Done {
@@ -470,6 +478,7 @@ impl Store {
     /// Takes back [`Store::finish`]. The copy made for the next time goes too, unless the person has
     /// already done something with it.
     pub fn reopen(&self, id: &str) -> Result<()> {
+        self.may_change()?;
         let tx = self.conn.unchecked_transaction()?;
         self.change(
             "UPDATE items SET state = 'open', done_at = NULL, activity_at = ?2 WHERE id = ?1",
@@ -485,6 +494,7 @@ impl Store {
     }
 
     pub fn edit(&self, id: &str, e: &Edit) -> Result<()> {
+        self.may_change()?;
         let title = e.title.trim();
         if title.is_empty() {
             return Err(StoreError::Empty);
@@ -519,10 +529,12 @@ impl Store {
 
     /// For good, with its history and steps.
     pub fn delete(&self, id: &str) -> Result<()> {
+        self.may_change()?;
         self.one(self.conn.execute("DELETE FROM items WHERE id = ?1", [id])?)
     }
 
     pub fn add_step(&self, id: &str, title: &str) -> Result<()> {
+        self.may_change()?;
         let title = title.trim();
         if title.is_empty() {
             return Err(StoreError::Empty);
@@ -540,6 +552,7 @@ impl Store {
     }
 
     pub fn check_step(&self, step: &str, done: bool) -> Result<()> {
+        self.may_change()?;
         let tx = self.conn.unchecked_transaction()?;
         let id: Option<String> = tx
             .query_row(
@@ -554,6 +567,7 @@ impl Store {
     }
 
     pub fn delete_step(&self, step: &str) -> Result<()> {
+        self.may_change()?;
         self.one(
             self.conn
                 .execute("DELETE FROM steps WHERE id = ?1", [step])?,
@@ -563,6 +577,7 @@ impl Store {
     /// What the person writes on a task. When an AI had asked something, its question joins the
     /// history above the answer, and the task waits for the AI.
     pub fn reply(&self, id: &str, text: &str) -> Result<()> {
+        self.may_change()?;
         let item = self.item(id)?;
         let asked = item.kind == Kind::Ai && item.state == State::Open;
         if asked && !text.trim().is_empty() {
@@ -585,6 +600,7 @@ impl Store {
         ask: &str,
         options: &[String],
     ) -> Result<()> {
+        self.may_change()?;
         self.one(self.conn.execute(
             "UPDATE items SET kind = 'ai', shared = 1, service = ?2, sender = ?3, ask = ?4, options = ?5, state = 'open',
                done_at = NULL, snooze_until = NULL, activity_at = ?6 WHERE id = ?1 AND kind <> 'mail'",
@@ -595,6 +611,7 @@ impl Store {
     /// Lets the person's AI services see a task when they reach it from elsewhere, or stops that.
     /// Never a task about an email.
     pub fn share(&self, id: &str, shared: bool) -> Result<()> {
+        self.may_change()?;
         self.change(
             "UPDATE items SET shared = ?2 WHERE id = ?1 AND kind <> 'mail'",
             id,
@@ -628,6 +645,61 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets every setting whose name starts with `start`.
+    pub fn clear_settings(&self, start: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1",
+            [start],
+        )?;
+        Ok(())
+    }
+
+    /// Who shares these tasks, oldest first.
+    pub fn members(&self) -> Result<Vec<Member>> {
+        let mut q = self.conn.prepare(
+            "SELECT id, role, name, keys, created_at FROM members ORDER BY created_at, id",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok(Member {
+                id: r.get(0)?,
+                role: r.get(1)?,
+                name: r.get(2)?,
+                keys: r.get(3)?,
+                since: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Adds one, or gives a known one its new name.
+    pub fn add_member(&self, id: &str, role: &str, name: &str, keys: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO members (id, role, name, keys, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT DO UPDATE SET name = excluded.name WHERE name <> excluded.name",
+            params![id, role, name, keys, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_member(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM members WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Stops keeping who shares the tasks, without telling the others. For when this device leaves.
+    pub fn forget_members(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "BEGIN;
+             UPDATE sync SET quiet = 1;
+             DELETE FROM members;
+             DELETE FROM facts WHERE kind = 'member';
+             UPDATE sync SET quiet = 0;
+             COMMIT;",
+        )?;
+        Ok(())
+    }
+
     pub fn lists(&self) -> Result<Vec<List>> {
         let mut q = self
             .conn
@@ -642,6 +714,7 @@ impl Store {
     }
 
     pub fn add_list(&self, name: &str) -> Result<List> {
+        self.may_change()?;
         let name = name.trim();
         if name.is_empty() {
             return Err(StoreError::Empty);
@@ -660,6 +733,7 @@ impl Store {
 
     /// The tasks on it stay, on no list.
     pub fn delete_list(&self, id: &str) -> Result<()> {
+        self.may_change()?;
         self.one(self.conn.execute("DELETE FROM lists WHERE id = ?1", [id])?)
     }
 
@@ -680,6 +754,7 @@ impl Store {
 
     /// Hides the task until a time. `None` brings it back now.
     pub fn snooze(&self, id: &str, until: Option<i64>) -> Result<()> {
+        self.may_change()?;
         self.change(
             "UPDATE items SET snooze_until = ?2 WHERE id = ?1",
             id,
@@ -761,6 +836,7 @@ fn item(r: &Row) -> rusqlite::Result<Item> {
         created_at: r.get("created_at")?,
         activity_at: r.get("activity_at")?,
         done_at: r.get("done_at")?,
+        shared: r.get("shared")?,
     })
 }
 

@@ -395,6 +395,17 @@ impl Keyring {
         self.shared.renew();
     }
 
+    /// The same on every device for as long as sync is on, whoever leaves.
+    pub fn mail_key(&self) -> Zeroizing<[u8; 32]> {
+        derive(&self.private.0[0], b"timebox mail", "mail key")
+    }
+
+    /// Whether this is `old` with nothing taken away. The service can't make one that is, so a device
+    /// that is in must take no other from [`crate::Client::keyring`].
+    pub fn follows(&self, old: &Self) -> bool {
+        self.private.0.starts_with(&old.private.0) && self.shared.0.starts_with(&old.shared.0)
+    }
+
     /// Proof, for someone who knows `secret` but none of the keys yet, that this is the person's keyring.
     /// It is about the first keys, which never change, so it stays good when newer ones are added.
     pub fn vouch(&self, secret: &[u8; 32]) -> Vec<u8> {

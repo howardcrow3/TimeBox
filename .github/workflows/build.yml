@@ -35,7 +35,7 @@ jobs:
       - run: npm ci
       - run: npm run check && npm test && npm run build
       - run: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-      - run: npm run tauri build -- --debug --no-bundle --config e2e/updates.json
+      - run: npm run tauri build -- --debug --no-bundle --config e2e/updates.json && cargo build -p timebox-service
       - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run e2e
         # A made-up client: enough to try the button and cancel, never to sign in.
         env: { TIMEBOX_GOOGLE_CLIENT_ID: test }

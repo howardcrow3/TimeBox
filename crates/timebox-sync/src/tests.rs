@@ -131,3 +131,13 @@ fn the_service_cannot_pass_off_keys_of_its_own() {
         assert!(ring.vouched(&wrong.secret(), &proof).is_err());
     }
 }
+
+#[test]
+fn a_keyring_only_grows() {
+    let old = Keyring::default();
+    let mut new = old.clone();
+    new.renew();
+    assert!(new.follows(&old) && old.follows(&old) && !old.follows(&new));
+    assert!(!Keyring::default().follows(&old));
+    assert_eq!(new.mail_key(), old.mail_key());
+}

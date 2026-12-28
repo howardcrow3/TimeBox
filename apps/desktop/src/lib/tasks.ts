@@ -1,5 +1,5 @@
 import hues from './hues.json';
-import type { Item, Repeat } from './api';
+import type { Item, Repeat, Trial } from './api';
 
 const HOUR = 36e5;
 const DAY = 24 * HOUR;
@@ -126,4 +126,6 @@ export function morning(days: number, now: number) {
 }
 
 /** What was typed, with what was said after it. */
+/** Nothing to buy yet, so it only says where the person stands. */
+export const trialText = ({ daysLeft, ended }: Trial) => (ended ? 'Trial ended' : `Trial · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`);
 export const joined = (typed: string, said: string) => (typed && !/\s$/.test(typed) ? `${typed} ${said}` : typed + said);

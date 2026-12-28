@@ -1,11 +1,12 @@
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
-  import { type Account, type Ai, type Claude, type Desk, api } from './api';
+  import { type Account, type Ai, type Claude, type Desk, type Sync as Status, type Trial, api } from './api';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
+  import Sync from './Sync.svelte';
   import { full } from './tasks';
 
-  let { accounts, ai, voice, now, change, updates }: { accounts: Account[]; ai: Ai | undefined; voice: Ai | undefined; now: number; updates: boolean; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
+  let { accounts, ai, voice, sync, trial, now, change, updates }: { accounts: Account[]; ai: Ai | undefined; voice: Ai | undefined; sync: Status | undefined; trial: Trial | undefined; now: number; updates: boolean; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
 
   let available = $state<boolean>();
   let waiting = $state(false);
@@ -45,6 +46,18 @@
     deskError = '';
     await work.catch((e) => (deskError = `That did not work: ${e}`));
     desk = await api.desk();
+  }
+  let exporting = $state(false);
+  let exported = $state('');
+  async function save() {
+    exporting = true;
+    exported = '';
+    try {
+      exported = `Saved in your Downloads folder as “${await api.export()}”.`;
+    } catch (e) {
+      exported = String(e);
+    }
+    exporting = false;
   }
   void getVersion().then((v) => (version = v));
 
@@ -126,11 +139,28 @@
   {#if m.problem}<p class="fine late" role="alert">{m.problem}</p>{/if}
 {/snippet}
 
+{#snippet standing(trial: Trial)}
+  <section class="panel">
+    <h2>Your trial and your tasks</h2>
+    <div class="svc"><Medallion icon="timer" hue={40} big />
+      {#if trial.ended}<div><b>Your 14-day trial has ended</b>TimeBox is view only: you can still look at everything and export it. New email is not read.</div>
+      {:else}<div><b>{trial.daysLeft} {trial.daysLeft === 1 ? 'day' : 'days'} left in your free trial</b>Everything is included.</div>{/if}
+    </div>
+    {#if desk}
+      <p class="fine">Export saves every task, with its history, as a table that opens in Excel, Numbers or Google Sheets.</p>
+      <div class="acts"><button class="btn" disabled={exporting} onclick={save}>{exporting ? 'Exporting…' : 'Export my tasks'}</button></div>
+      {#if exported}<p class="fine" role="status">{exported}</p>{/if}
+    {/if}
+  </section>
+{/snippet}
+
 <main id="conns" aria-label="Connections">
   <div>
     <h1>Connections</h1>
     <p>TimeBox works without any of these. Connect a service and its tasks join your list.</p>
     <div class="cards">
+      <div>
+      {#if trial && trial.daysLeft <= 3}{@render standing(trial)}{/if}
       <section class="panel">
         <h2>Mail</h2>
         {#each accounts as a (a.id)}
@@ -144,7 +174,7 @@
               <span>Sign out of this account? Its tasks stay.</span>
               <button class="btn" onclick={() => leave(a.id)}>Sign out</button><button class="btn" onclick={() => (leaving = '')}>Keep it</button>
             {:else}
-              <button class="btn" disabled={checking} onclick={check}><Icon name="arrows-clockwise" />{checking ? 'Checking…' : 'Check now'}</button>
+              <button class="btn" disabled={checking || trial?.ended} onclick={check}><Icon name="arrows-clockwise" />{checking ? 'Checking…' : 'Check now'}</button>
               <button class="btn" onclick={() => (leaving = a.id)}>Sign out</button>
             {/if}
           </div>
@@ -152,7 +182,9 @@
         {#if !accounts.length}
           <div class="svc"><Medallion icon="envelope" hue={8} big /><div><b>Gmail</b>Emails you star become tasks, with the whole conversation</div></div>
         {/if}
-        {#if available}
+        {#if trial?.ended}
+          <!-- No new mail is read. -->
+        {:else if available}
           <p class="fine">TimeBox asks only to read your mail. It asks again before the first time it sends a reply for you, and it never changes or deletes an email. You can remove access at any time in your Google account.</p>
           {#if !accounts.length}
             <p class="fine"><b>Google will say it has not verified TimeBox yet.</b> It is safe to continue. On that screen, click “Advanced”, then “Go to TimeBox (unsafe)”.</p>
@@ -176,11 +208,15 @@
         {/if}
         {#if error}<p class="fine late" role="alert">{error}</p>{/if}
       </section>
+      {#if sync}<Sync {sync} locked={!!trial?.ended} {now} reload={() => change(async () => {})} />{/if}
+      {#if trial && trial.daysLeft > 3}{@render standing(trial)}{/if}
+      </div>
+      <div>
       <section class="panel">
         <h2>AI services</h2>
         {#if ai}{@render model(ai, 'sparkle', 40, 'On this computer', 'Finds things to do in new email and drafts replies. Your email is never sent anywhere for this.', accounts.length ? 'It looks through the last week of your inbox, then through each new email.' : 'Connect a mailbox and it will look for things to do there.', api.aiTurnOn, api.aiStop, api.aiTurnOff)}{/if}
         {#if voice}{@render model(voice, 'microphone', 140, 'Voice', 'Speak a task, a note or a reply and it is written down. What you say stays on this computer.', 'Press the microphone where you type. You can change the words before you save or send them.', api.voiceTurnOn, api.voiceStop, api.voiceTurnOff)}{/if}
-        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats add tasks here and read what you answer</div>{#if claude?.on}<span class="chip ok">On</span>{/if}</div>
+        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude on this computer</b>Chats add tasks here and read what you answer</div>{#if claude?.on}<span class="chip ok">On</span>{/if}</div>
         {#if claude}
           <p class="fine">This works in Claude Desktop and Claude Code on this computer. Claude can see your tasks and your notes, but not the text of your emails. It reads your answers when you ask it to, or on a schedule you give it.</p>
           <div class="acts">
@@ -199,6 +235,7 @@
           {#if deskError}<p class="fine late" role="alert">{deskError}</p>{/if}
         </section>
       {/if}
+      </div>
     </div>
     <div class="fine about">
       <span>TimeBox {version}{import.meta.env.VITE_BUILD ? `, test build ${import.meta.env.VITE_BUILD}` : ''}</span>
