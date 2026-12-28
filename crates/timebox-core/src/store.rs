@@ -157,13 +157,13 @@ impl Store {
     pub fn items(&self) -> Result<Vec<Item>> {
         let mut q = self
             .conn
-            .prepare("SELECT * FROM items ORDER BY activity_at DESC")?;
+            .prepare("SELECT * FROM items ORDER BY activity_at DESC, id")?;
         let rows = q.query_map([], item)?;
         let mut items: Vec<Item> = rows.collect::<rusqlite::Result<_>>()?;
         let mut steps: HashMap<String, Vec<Step>> = HashMap::new();
         let mut q = self
             .conn
-            .prepare("SELECT id, title, done, item_id FROM steps ORDER BY created_at, rowid")?;
+            .prepare("SELECT id, title, done, item_id FROM steps ORDER BY created_at, id")?;
         for row in q.query_map([], |r| Ok((r.get(3)?, step(r)?)))? {
             let (id, step) = row?;
             steps.entry(id).or_default().push(step);
@@ -181,7 +181,7 @@ impl Store {
             .optional()?
             .ok_or(StoreError::NotFound)?;
         let mut q = self.conn.prepare(
-            "SELECT id, title, done FROM steps WHERE item_id = ?1 ORDER BY created_at, rowid",
+            "SELECT id, title, done FROM steps WHERE item_id = ?1 ORDER BY created_at, id",
         )?;
         found.steps = q.query_map([id], step)?.collect::<rusqlite::Result<_>>()?;
         Ok(found)
@@ -190,7 +190,7 @@ impl Store {
     /// Oldest first.
     pub fn history(&self, id: &str) -> Result<Vec<Entry>> {
         let mut q = self.conn.prepare(
-            "SELECT id, at, who, name, text, reference <> '' FROM entries WHERE item_id = ?1 ORDER BY at, rowid",
+            "SELECT id, at, who, name, text, reference <> '' FROM entries WHERE item_id = ?1 ORDER BY at, reference, id",
         )?;
         let rows = q.query_map([id], |r| {
             Ok(Entry {
@@ -530,7 +530,9 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         self.touch(id)?;
         tx.execute(
-            "INSERT INTO steps (id, item_id, title, created_at) VALUES (?1, ?2, ?3, ?4)",
+            // Always after the last one, so that they are in the same order on every device.
+            "INSERT INTO steps (id, item_id, title, created_at) VALUES (?1, ?2, ?3,
+               MAX(?4, (SELECT COALESCE(MAX(created_at) + 1, 0) FROM steps WHERE item_id = ?2)))",
             params![new_id(), id, title, now()],
         )?;
         tx.commit()?;
@@ -629,7 +631,7 @@ impl Store {
     pub fn lists(&self) -> Result<Vec<List>> {
         let mut q = self
             .conn
-            .prepare("SELECT id, name FROM lists ORDER BY created_at, rowid")?;
+            .prepare("SELECT id, name FROM lists ORDER BY created_at, id")?;
         let rows = q.query_map([], |r| {
             Ok(List {
                 id: r.get(0)?,
@@ -649,7 +651,8 @@ impl Store {
             name: name.into(),
         };
         self.conn.execute(
-            "INSERT INTO lists (id, name, created_at) VALUES (?1, ?2, ?3)",
+            "INSERT INTO lists (id, name, created_at) VALUES (?1, ?2,
+               MAX(?3, (SELECT COALESCE(MAX(created_at) + 1, 0) FROM lists)))",
             params![list.id, list.name, now()],
         )?;
         Ok(list)
