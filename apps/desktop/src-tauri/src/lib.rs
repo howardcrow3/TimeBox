@@ -8,6 +8,8 @@ mod mail;
 mod secrets;
 #[cfg(desktop)]
 mod updates;
+#[cfg(desktop)]
+mod voice;
 
 #[cfg(desktop)]
 pub use claude::{serve as connector, FLAG as CONNECTOR};
@@ -141,6 +143,7 @@ pub fn run() {
             desk::stay(app)?;
             #[cfg(desktop)]
             {
+                app.manage(voice::open(app)?);
                 desk::start(app.handle());
                 updates::start(app.handle());
             }
@@ -192,7 +195,19 @@ pub fn run() {
             #[cfg(desktop)]
             updates::check_update,
             #[cfg(desktop)]
-            updates::install_update
+            updates::install_update,
+            #[cfg(desktop)]
+            voice::voice_status,
+            #[cfg(desktop)]
+            voice::voice_turn_on,
+            #[cfg(desktop)]
+            voice::voice_stop,
+            #[cfg(desktop)]
+            voice::voice_turn_off,
+            #[cfg(desktop)]
+            voice::listen,
+            #[cfg(desktop)]
+            voice::heard
         ])
         .build(tauri::generate_context!())
         .expect("TimeBox could not start")

@@ -62,6 +62,8 @@ pub async fn ai_turn_off(ai: State<'_, Ai>) -> Answer<()> {
 
 pub fn rest(app: &AppHandle) {
     app.state::<Ai>().local.rest();
+    #[cfg(desktop)]
+    crate::voice::rest(app);
 }
 
 /// The right to go through new mail, when the model is on and not already doing so.

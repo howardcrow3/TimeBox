@@ -33,7 +33,7 @@ Repository secrets it uses, with the same values as CeeVee's (`docs/RELEASE_SETU
 
 The **Check release secrets** workflow, also run by hand, tries each of them on a throwaway file.
 
-Copies look at `dl.turtlebox.studio/timebox/` first and at GitHub when nothing is there. The first starts being used once the variables `AWS_ROLE_ARN`, `AWS_REGION` and `DOWNLOAD_BUCKET` are set. GitHub only works while this repository is public.
+Copies look at `dl.turtlebox.studio/timebox/` first and at GitHub when nothing is there. Releases go to both. The first is written with an AWS role that can only change `timebox/`. GitHub only works while this repository is public.
 
 ## The web version
 

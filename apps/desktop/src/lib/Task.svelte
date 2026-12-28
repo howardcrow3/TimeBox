@@ -3,14 +3,15 @@
   import { tick } from 'svelte';
   import { api, type Edit, type Entry, type Item, type List, type Recipients } from './api';
   import Icon from './Icon.svelte';
+  import Mic from './Mic.svelte';
   import Medallion from './Medallion.svelte';
-  import { REPEATS, SERVICES, boxes, bucket, dueFrom, dueText, full, look, morning, origin, soon } from './tasks';
+  import { REPEATS, SERVICES, boxes, bucket, dueFrom, dueText, full, joined, look, morning, origin, soon } from './tasks';
 
   let {
-    item, history, lists, now, canDraft, drafting, ondraft, onsavedraft, onsent, typed = $bindable(), onback, onedit, onremove, onstep, oncheck, onunstep, onnote, onfinish, onreopen, onsnooze,
+    item, history, lists, now, canSpeak, onproblem, canDraft, drafting, ondraft, onsavedraft, onsent, typed = $bindable(), onback, onedit, onremove, onstep, oncheck, onunstep, onnote, onfinish, onreopen, onsnooze,
   }: {
     item: Item; history: Entry[]; lists: List[]; now: number; typed: string;
-    canDraft: boolean; drafting: boolean; ondraft: () => void; onsavedraft: (body: string) => Promise<boolean>; onsent: (to: string) => void;
+    canSpeak: boolean; onproblem: (why: string) => void; canDraft: boolean; drafting: boolean; ondraft: () => void; onsavedraft: (body: string) => Promise<boolean>; onsent: (to: string) => void;
     onback: () => void; onnote: (text: string) => Promise<boolean>; onfinish: () => void; onreopen: () => void;
     onsnooze: (until: number | null) => void; onedit: (edit: Edit) => Promise<boolean>; onremove: () => void;
     onstep: (title: string) => Promise<boolean>; oncheck: (step: string, done: boolean) => void; onunstep: (step: string) => void;
@@ -222,7 +223,8 @@
             {#if asking.allowed}<button class="btn" onclick={send}><Icon name="arrow-up" />Send now</button>
             {:else}<button class="btn" onclick={allow}>Continue in browser</button>{/if}
           {:else}
-            <span class="note">You see who it goes to before it is sent.</span>
+            <span class="note">You see who it goes to first.</span>
+            {#if canSpeak}<Mic onsaid={(t) => void onsavedraft(joined(reply?.value ?? '', t))} {onproblem} />{/if}
             <button class="btn" onclick={throwAway}>Throw away</button>
             <button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button>
             <button class="btn" onclick={ask}><Icon name="arrow-up" />Send</button>
@@ -251,6 +253,7 @@
     {/if}
     <div class="box">
       <textarea id="reply" rows="1" placeholder={item.kind === 'ai' && !done ? `Answer ${item.from || 'the AI'}` : 'Add a note'} aria-label="Note" bind:value={typed} onkeydown={keys}></textarea>
+      {#if canSpeak}<Mic onsaid={(t) => (typed = joined(typed, t))} {onproblem} />{/if}
       <button class="go" aria-label="Save note" disabled={busy} onclick={() => save(typed)}><Icon name="arrow-up" /></button>
     </div>
   </div>

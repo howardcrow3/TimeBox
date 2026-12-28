@@ -117,6 +117,8 @@ summary::-webkit-details-marker{display:none}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
 .cards section{padding:14px 20px 16px}
 .cards h2{font-size:15px;margin-bottom:6px}
+.mic{display:inline-flex;align-items:center;gap:6px;min-width:36px;height:36px;justify-content:center;border:0;border-radius:10px;padding:0 9px;background:none;color:var(--muted);font-size:12px;cursor:pointer}
+.mic:hover{color:var(--ink)}.mic:disabled{cursor:default}.mic.on{background:var(--sunken);color:var(--danger);font-variant-numeric:tabular-nums}.mic span:empty{display:none}
 .svc{display:flex;align-items:center;gap:14px;padding:9px 0}
 .svc input{width:18px;height:18px;margin:0 11px;flex:none;accent-color:var(--accent)}
 .svc div,label.svc span{flex:1;font-size:12px;line-height:1.45;color:var(--muted)}

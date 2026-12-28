@@ -124,3 +124,6 @@ export function morning(days: number, now: number) {
   d.setDate(d.getDate() + days);
   return d.setHours(8, 0, 0, 0);
 }
+
+/** What was typed, with what was said after it. */
+export const joined = (typed: string, said: string) => (typed && !/\s$/.test(typed) ? `${typed} ${said}` : typed + said);

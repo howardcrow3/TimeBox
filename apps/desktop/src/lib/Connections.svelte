@@ -5,7 +5,7 @@
   import Medallion from './Medallion.svelte';
   import { full } from './tasks';
 
-  let { accounts, ai, now, change, updates }: { accounts: Account[]; ai: Ai | undefined; now: number; updates: boolean; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
+  let { accounts, ai, voice, now, change, updates }: { accounts: Account[]; ai: Ai | undefined; voice: Ai | undefined; now: number; updates: boolean; change: (work: () => Promise<unknown>) => Promise<boolean> } = $props();
 
   let available = $state<boolean>();
   let waiting = $state(false);
@@ -84,22 +84,47 @@
     await change(() => api.disconnect(id).catch((e) => (error = String(e))));
   }
 
-  let turning = $state(false);
-  let stopping = $state(false);
+  let turning = $state<Record<string, boolean>>({});
+  let stopping = $state('');
   const size = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
-  async function turn(work: () => Promise<void>) {
-    turning = true;
+  async function turn(name: string, work: () => Promise<void>) {
+    turning[name] = true;
     // What went wrong is kept with the status, so it is shown from there.
     await change(() => work().catch(() => {}));
-    turning = stopping = false;
+    turning[name] = false;
+    if (stopping === name) stopping = '';
   }
-  const getting = $derived(!!ai?.getting);
+  const getting = $derived(!!ai?.getting || !!voice?.getting || Object.values(turning).some(Boolean));
   $effect(() => {
-    if (!getting && !turning) return;
+    if (!getting) return;
     const t = setInterval(() => void change(async () => {}), 1000);
     return () => clearInterval(t);
   });
 </script>
+
+{#snippet model(m: Ai, icon: string, hue: number, name: string, what: string, how: string, turnOn: () => Promise<void>, stop: () => Promise<void>, turnOff: () => Promise<void>)}
+  <div class="svc">
+    <Medallion {icon} {hue} big />
+    <div><b>{name}</b>{what}</div>
+    {#if m.problem}<span class="chip warn">Problem</span>{:else if m.on}<span class="chip ok">On</span>{/if}
+  </div>
+  {#if m.unavailable}
+    <p class="fine">{m.unavailable}</p>
+  {:else if m.getting}
+    <progress aria-label="Download" max={m.sizeBytes} value={m.gotBytes}></progress>
+    <div class="acts">
+      <span>{m.here ? 'Checking the additional components…' : `Getting additional components: ${size(m.gotBytes)} of ${size(m.sizeBytes)}`}</span>
+      <button class="btn" disabled={stopping === name} onclick={() => { stopping = name; void stop(); }}>{stopping === name ? 'Pausing…' : 'Pause'}</button>
+    </div>
+  {:else if m.on}
+    <p class="fine">{how}</p>
+    <div class="acts"><button class="btn" disabled={turning[name]} onclick={() => turn(name, turnOff)}>{turning[name] ? 'Turning off…' : 'Turn off'}</button></div>
+  {:else}
+    <p class="fine">{m.here ? 'It is already on this computer, because another Turtlebox app uses it.' : `It needs ${size(m.sizeBytes)} of additional components, shared with your other Turtlebox apps.`}</p>
+    <div class="acts"><button class="btn" aria-label="Turn on {name === 'Voice' ? 'voice' : 'the local model'}" disabled={turning[name]} onclick={() => turn(name, turnOn)}>Turn on</button></div>
+  {/if}
+  {#if m.problem}<p class="fine late" role="alert">{m.problem}</p>{/if}
+{/snippet}
 
 <main id="conns" aria-label="Connections">
   <div>
@@ -153,29 +178,8 @@
       </section>
       <section class="panel">
         <h2>AI services</h2>
-        {#if ai}
-          <div class="svc">
-            <Medallion icon="sparkle" hue={40} big />
-            <div><b>On this computer</b>Finds things to do in new email and drafts replies. Your email is never sent anywhere for this.</div>
-            {#if ai.problem}<span class="chip warn">Problem</span>{:else if ai.on}<span class="chip ok">On</span>{/if}
-          </div>
-          {#if ai.unavailable}
-            <p class="fine">{ai.unavailable}</p>
-          {:else if getting}
-            <progress aria-label="Download" max={ai.sizeBytes} value={ai.gotBytes}></progress>
-            <div class="acts">
-              <span>{ai.here ? 'Checking the additional components…' : `Getting additional components: ${size(ai.gotBytes)} of ${size(ai.sizeBytes)}`}</span>
-              <button class="btn" disabled={stopping} onclick={() => { stopping = true; void api.aiStop(); }}>{stopping ? 'Pausing…' : 'Pause'}</button>
-            </div>
-          {:else if ai.on}
-            <p class="fine">{accounts.length ? 'It looks through the last week of your inbox, then through each new email.' : 'Connect a mailbox and it will look for things to do there.'}</p>
-            <div class="acts"><button class="btn" disabled={turning} onclick={() => turn(api.aiTurnOff)}>{turning ? 'Turning off…' : 'Turn off'}</button></div>
-          {:else}
-            <p class="fine">{ai.here ? 'It is already on this computer, because another Turtlebox app uses it.' : `It needs ${size(ai.sizeBytes)} of additional components, shared with your other Turtlebox apps.`}</p>
-            <div class="acts"><button class="btn" disabled={turning} onclick={() => turn(api.aiTurnOn)}>Turn on</button></div>
-          {/if}
-          {#if ai.problem}<p class="fine late" role="alert">{ai.problem}</p>{/if}
-        {/if}
+        {#if ai}{@render model(ai, 'sparkle', 40, 'On this computer', 'Finds things to do in new email and drafts replies. Your email is never sent anywhere for this.', accounts.length ? 'It looks through the last week of your inbox, then through each new email.' : 'Connect a mailbox and it will look for things to do there.', api.aiTurnOn, api.aiStop, api.aiTurnOff)}{/if}
+        {#if voice}{@render model(voice, 'microphone', 140, 'Voice', 'Speak a task, a note or a reply and it is written down. What you say stays on this computer.', 'Press the microphone where you type. You can change the words before you save or send them.', api.voiceTurnOn, api.voiceStop, api.voiceTurnOff)}{/if}
         <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude</b>Chats add tasks here and read what you answer</div>{#if claude?.on}<span class="chip ok">On</span>{/if}</div>
         {#if claude}
           <p class="fine">This works in Claude Desktop and Claude Code on this computer. Claude can see your tasks and your notes, but not the text of your emails. It reads your answers when you ask it to, or on a schedule you give it.</p>

@@ -5,14 +5,17 @@
   import Connections from './lib/Connections.svelte';
   import Icon from './lib/Icon.svelte';
   import Mark from './lib/Mark.svelte';
+  import Mic from './lib/Mic.svelte';
   import Medallion from './lib/Medallion.svelte';
   import Task from './lib/Task.svelte';
   import UpdateBanner from './lib/UpdateBanner.svelte';
-  import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, look, origin, shown, soon, sources } from './lib/tasks';
+  import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, joined, look, origin, shown, soon, sources } from './lib/tasks';
 
   let items = $state<Item[]>([]);
   let accounts = $state<Account[]>([]);
   let ai = $state<Ai>();
+  /** Undefined on a phone. */
+  let voice = $state<Ai>();
   let google = $state(false);
   /** Undefined where the app can't update itself: a phone gets updates from its app store. */
   let update = $state<Update | null>();
@@ -68,6 +71,7 @@
 
   async function reload() {
     [items, lists, accounts, ai] = await Promise.all([api.items(), api.lists(), api.accounts(), api.aiStatus()]);
+    voice = await api.voiceStatus().catch(() => undefined);
     update = await api.pendingUpdate().catch(() => undefined);
     now = Date.now();
     if (selected) history = await api.history(selected);
@@ -265,7 +269,7 @@
   </aside>
 
   {#if view === 'connections'}
-    <Connections {accounts} {ai} {now} {change} updates={update !== undefined} />
+    <Connections {accounts} {ai} {voice} {now} {change} updates={update !== undefined} />
   {:else}
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">
@@ -278,7 +282,7 @@
       {#if adding}
         <form class="slot" onsubmit={add}>
           <input placeholder="What needs doing?" aria-label="New task" autocomplete="off" bind:this={addBox} bind:value={title} />
-          <div class="acts"><button class="btn" type="submit">Add to my list</button></div>
+          <div class="acts"><button class="btn" type="submit">Add to my list</button>{#if voice?.on}<Mic onsaid={(t) => { title = joined(title, t.replace(/\.$/, '')); addBox?.focus(); }} onproblem={say} />{/if}</div>
         </form>
       {/if}
       <div id="list">
@@ -306,7 +310,7 @@
     {#if current}
       {#key current.id}
       <Task
-        item={current} {history} {lists} {now} canDraft={!!ai?.on} drafting={!!drafting[current.id]}
+        item={current} canSpeak={!!voice?.on} onproblem={say} {history} {lists} {now} canDraft={!!ai?.on} drafting={!!drafting[current.id]}
         ondraft={() => draft(current.id)}
         onsavedraft={(body) => change(() => api.saveDraft(current.id, body))}
         onsent={async (to) => {

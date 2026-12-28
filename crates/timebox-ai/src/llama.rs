@@ -6,13 +6,17 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
+use llama_cpp_2::mtmd::{
+    mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText,
+};
 use llama_cpp_2::sampling::LlamaSampler;
 
-use crate::{Engine, Error, Request, Result};
+use crate::{Ears, Engine, Error, Request, Result, HERTZ};
 
 /// The context window used for a request, capped so memory stays modest on small machines.
 const MAX_CONTEXT: u32 = 8192;
@@ -33,15 +37,70 @@ fn runtime() -> Result<&'static LlamaBackend> {
         .map_err(|e| other("start", e))
 }
 
+fn open(path: &Path) -> Result<LlamaModel> {
+    // With no GPU support compiled in, this runs on the processor whatever is asked for.
+    let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers());
+    LlamaModel::load_from_file(runtime()?, path, &params).map_err(|e| other("load", e))
+}
+
+fn context(model: &LlamaModel, size: u32) -> Result<LlamaContext<'_>> {
+    // llama.cpp's own default is 4 threads, which spin-wait: on a 3-core CI runner that
+    // oversubscribes the CPU and drops generation below one token per second.
+    let threads = threads();
+    let mut params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(size))
+        .with_n_batch(BATCH as u32)
+        .with_n_threads(threads)
+        .with_n_threads_batch(threads);
+    if gpu_layers() == 0 {
+        // CPU only means CPU only. By default llama.cpp still hands large operations (prompt
+        // processing) to the GPU backend when one is compiled in, and on hosted macOS runners
+        // that is an emulated GPU, which made every case take minutes.
+        params = params.with_op_offload(false).with_offload_kqv(false);
+    }
+    model
+        .new_context(runtime()?, params)
+        .map_err(|e| other("start an answer", e))
+}
+
+/// Writes up to `most` tokens after the `read` ones that `ctx` has just been given.
+/// `marks` keeps the model's own marks, such as `<asr_text>`, in the text.
+fn write(
+    model: &LlamaModel,
+    ctx: &mut LlamaContext,
+    sampler: &mut LlamaSampler,
+    read: i32,
+    most: u32,
+    marks: bool,
+) -> Result<String> {
+    let vocab = model.vocab();
+    let mut batch = LlamaBatch::new(1, 1);
+    let mut out = String::new();
+    let mut pending = Vec::new();
+    for pos in (read..).take(most as usize) {
+        // -1 is the last token it was given.
+        let token = sampler.sample(ctx, -1);
+        if vocab.is_eog(token) {
+            break;
+        }
+        pending.extend(vocab.token_to_piece(token, marks, None));
+        out.push_str(&take_valid_utf8(&mut pending));
+        batch.clear();
+        batch
+            .add(token, pos, &[0], true)
+            .map(|()| ctx.decode(&mut batch))
+            .map_err(|e| other("write an answer", e))?
+            .map_err(|e| other("write an answer", e))?;
+    }
+    out.push_str(&String::from_utf8_lossy(&pending));
+    Ok(out)
+}
+
 pub struct Llama(LlamaModel);
 
 impl Llama {
     pub fn load(path: &Path) -> Result<Self> {
-        // With no GPU support compiled in, this runs on the processor whatever is asked for.
-        let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers());
-        LlamaModel::load_from_file(runtime()?, path, &params)
-            .map(Self)
-            .map_err(|e| other("load", e))
+        open(path).map(Self)
     }
 
     /// Instruct models expect the question inside their own chat template.
@@ -89,7 +148,6 @@ fn take_valid_utf8(pending: &mut Vec<u8>) -> String {
 impl Engine for Llama {
     fn generate(&mut self, req: &Request) -> Result<String> {
         let model = &self.0;
-        let backend = runtime()?;
         let vocab = model.vocab();
 
         let text = self.prompt_text(&req.prompt)?;
@@ -101,24 +159,7 @@ impl Engine for Llama {
             ));
         }
 
-        let mut ctx_params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(n_ctx))
-            .with_n_batch(BATCH as u32);
-        // llama.cpp's own default is 4 threads, which spin-wait: on a 3-core CI runner that
-        // oversubscribes the CPU and drops generation below one token per second.
-        let threads = threads();
-        ctx_params = ctx_params
-            .with_n_threads(threads)
-            .with_n_threads_batch(threads);
-        if gpu_layers() == 0 {
-            // CPU only means CPU only. By default llama.cpp still hands large operations (prompt
-            // processing) to the GPU backend when one is compiled in, and on hosted macOS runners
-            // that is an emulated GPU, which made every case take minutes.
-            ctx_params = ctx_params.with_op_offload(false).with_offload_kqv(false);
-        }
-        let mut ctx = model
-            .new_context(backend, ctx_params)
-            .map_err(|e| other("start an answer", e))?;
+        let mut ctx = context(model, n_ctx)?;
 
         let mut samplers = Vec::new();
         if let Some(grammar) = req.grammar {
@@ -150,29 +191,64 @@ impl Engine for Llama {
                 .map_err(|e| other("read the question", e))?;
         }
 
-        let mut out = String::new();
-        let mut pending = Vec::new();
-        for pos in (tokens.len() as i32..).take(req.max_tokens as usize) {
-            let token = sampler.sample(&ctx, batch.n_tokens() - 1);
-            if vocab.is_eog(token) {
-                break;
-            }
-            pending.extend(vocab.token_to_piece(token, false, None));
-            let piece = take_valid_utf8(&mut pending);
-            if !piece.is_empty() {
-                out.push_str(&piece);
-            }
-            batch.clear();
-            batch
-                .add(token, pos, &[0], true)
-                .map_err(|e| other("read the question", e))?;
-            ctx.decode(&mut batch)
-                .map_err(|e| other("write an answer", e))?;
+        let read = tokens.len() as i32;
+        write(model, &mut ctx, &mut sampler, read, req.max_tokens, false)
+    }
+}
+
+/// Turns speech into text. `ears` uses `model`, so it is first here and is dropped first.
+pub struct Listener {
+    ears: MtmdContext,
+    model: LlamaModel,
+}
+
+impl Listener {
+    pub fn load(model: &Path, ears: &Path) -> Result<Self> {
+        let model = open(model)?;
+        let params = MtmdContextParams {
+            use_gpu: gpu_layers() > 0,
+            print_timings: false,
+            n_threads: threads(),
+            ..MtmdContextParams::default()
+        };
+        let ears = MtmdContext::init_from_file(&ears.to_string_lossy(), &model, &params)
+            .map_err(|e| other("load", e))?;
+        Ok(Self { ears, model })
+    }
+}
+
+impl Ears for Listener {
+    fn hear(&mut self, sound: &[f32]) -> Result<String> {
+        let failed = |e: &dyn std::fmt::Display| other("listen", e);
+        let sound_part = MtmdBitmap::from_audio_data(sound).map_err(|e| failed(&e))?;
+        let marker = mtmd_default_marker();
+        let input = MtmdInputText {
+            text: format!("<|im_start|>system\n<|im_end|>\n<|im_start|>user\n{marker}<|im_end|>\n<|im_start|>assistant\n"),
+            add_special: false,
+            parse_special: true,
+        };
+        let parts = self
+            .ears
+            .tokenize(input, &[&sound_part])
+            .map_err(|e| failed(&e))?;
+        // Nobody says more than about five tokens a second. Past that it is repeating itself.
+        let most = 32 + (sound.len() as u32 / HERTZ) * 8;
+        let need = parts.total_tokens() as u32 + most;
+        if need > MAX_CONTEXT {
+            return Err(Error::Answer("That was too long to write down.".into()));
         }
-        if !pending.is_empty() {
-            out.push_str(&String::from_utf8_lossy(&pending));
-        }
-        Ok(out)
+        let mut ctx = context(&self.model, need.max(1024))?;
+        let read = parts
+            .eval_chunks(&mut self.ears, &mut ctx, 0, 0, BATCH as i32, true)
+            .map_err(|e| failed(&e))?;
+        let mut sampler = LlamaSampler::greedy();
+        let said = write(&self.model, &mut ctx, &mut sampler, read, most, true)?;
+        // "language English<asr_text>What was said"
+        Ok(said
+            .split_once("<asr_text>")
+            .map_or("", |(_, text)| text)
+            .trim()
+            .into())
     }
 }
 
@@ -210,6 +286,37 @@ mod tests {
         pending.push(euro[2]);
         assert_eq!(take_valid_utf8(&mut pending), "€");
         assert_eq!(take_valid_utf8(&mut vec![b'a', 0xFF, b'b']), "a\u{FFFD}b");
+    }
+
+    /// Set TIMEBOX_TEST_VOICE to the folder with the two files and a 16 kHz, 16-bit, mono sound.wav
+    /// of "ask not what your country can do for you, ask what you can do for your country".
+    #[test]
+    #[ignore = "needs TIMEBOX_TEST_VOICE"]
+    fn the_real_model_writes_down_what_was_said() {
+        let dir = std::env::var("TIMEBOX_TEST_VOICE").expect("TIMEBOX_TEST_VOICE");
+        let dir = Path::new(&dir);
+        let wav = std::fs::read(dir.join("sound.wav")).unwrap();
+        let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let sound: Vec<f32> = wav[data..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+            .collect();
+        let began = std::time::Instant::now();
+        let mut ears = Listener::load(&dir.join("model.gguf"), &dir.join("ears.gguf")).unwrap();
+        println!("loaded in {:.1?}", began.elapsed());
+        for sound in [&sound[..], &vec![0.0; 2 * HERTZ as usize]] {
+            let began = std::time::Instant::now();
+            let said = ears.hear(sound).unwrap();
+            let long = sound.len() as f32 / HERTZ as f32;
+            println!("{long:.1} s heard in {:.1?}: {said:?}", began.elapsed());
+            if long > 5.0 {
+                let said = said.to_lowercase();
+                assert!(said.contains("what your country can do for you"), "{said}");
+                assert!(said.contains("what you can do for your country"), "{said}");
+            }
+        }
     }
 
     /// What the real model makes of made-up emails. `cargo test -p timebox-ai --features llama --release

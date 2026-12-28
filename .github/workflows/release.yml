@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # May only write under timebox/. None of these is a secret.
+  AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN || 'arn:aws:iam::022621302198:role/turtlebox-downloads-timebox' }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  DOWNLOAD_BUCKET: ${{ vars.DOWNLOAD_BUCKET || 'ceevee-updates-bucket-uuechmdsl0os' }}
+
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -42,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      id-token: write # Signs in to AWS, when that is set up.
+      id-token: write # Signs in to AWS.
     env:
       V: ${{ needs.check.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -59,14 +65,12 @@ jobs:
           jq -e '.platforms | has("windows-x86_64") and has("darwin-aarch64")' stable.json
           awk -v v="$V" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
           gh release create "v$V" files/* stable.json --draft --target "$GITHUB_SHA" --title "TimeBox $V" --notes-file notes.md
-      # The same place Turtlebox's other apps update from. Until it is set up, copies update from GitHub.
-      - if: vars.AWS_ROLE_ARN
-        uses: aws-actions/configure-aws-credentials@v4
-        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: "${{ vars.AWS_REGION }}" }
+      # The same place Turtlebox's other apps update from. Copies that can't reach it update from GitHub.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ env.AWS_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
       - name: Put it on dl.turtlebox.studio
-        if: vars.AWS_ROLE_ARN
         run: |
-          to="s3://${{ vars.DOWNLOAD_BUCKET }}/timebox"
+          to="s3://$DOWNLOAD_BUCKET/timebox"
           node scripts/stable-json.mjs "$V" files "https://dl.turtlebox.studio/timebox/releases/$V" > dl.json
           aws s3 cp files "$to/releases/$V/" --recursive --cache-control "public, max-age=31536000, immutable"
           # Last, because this is what tells installed copies about the files above.

@@ -31,7 +31,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb libasound2-dev
       - run: npm ci
       - run: npm run check && npm test && npm run build
       - run: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
@@ -156,8 +156,21 @@ jobs:
           read -r url sum < <(jq -r 'min_by(.min_ram_gb) | "\(.url) \(.sha256)"' crates/timebox-ai/catalog.json)
           [ -f model.gguf ] || curl -fsSL --retry 5 -o model.gguf "$url"
           echo "$sum  model.gguf" | sha256sum -c
+      - uses: actions/cache@v4
+        with: { path: voice, key: "voice-${{ hashFiles('crates/timebox-ai/voice.json') }}" }
+      - name: The same for the two files that turn speech into text, and a public recording
+        working-directory: .
+        run: |
+          mkdir -p voice
+          for n in 0 1; do
+            file=voice/$([ $n = 0 ] && echo model || echo ears).gguf
+            read -r url sum < <(jq -r ".[$n] | \"\(.url) \(.sha256)\"" crates/timebox-ai/voice.json)
+            [ -f $file ] || curl -fsSL --retry 5 -o $file "$url"
+            echo "$sum  $file" | sha256sum -c
+          done
+          [ -f voice/sound.wav ] || curl -fsSL --retry 5 -o voice/sound.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
       - run: cargo clippy -p timebox-ai --features llama --all-targets -- -D warnings
-      - run: TIMEBOX_TEST_MODEL="$GITHUB_WORKSPACE/model.gguf" cargo test --release -p timebox-ai --features llama -- --ignored --nocapture
+      - run: TIMEBOX_TEST_VOICE="$GITHUB_WORKSPACE/voice" TIMEBOX_TEST_MODEL="$GITHUB_WORKSPACE/model.gguf" cargo test --release -p timebox-ai --features llama -- --ignored --nocapture
 
   # Proves the same code builds and opens on an iPhone. A build for a real phone needs Apple signing.
   iphone:

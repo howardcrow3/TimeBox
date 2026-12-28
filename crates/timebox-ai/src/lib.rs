@@ -1,5 +1,5 @@
-//! The local model that Turtlebox apps share. [`Local`] is what the app holds: it says whether the
-//! model is here, downloads it, and answers. [`mail`] is what is asked. Everything stays on this
+//! The local models that Turtlebox apps share. [`Local`] is what the app holds for each: it says
+//! whether the model is here, downloads it, and answers or listens. [`mail`] is what is asked. Everything stays on this
 //! computer. Without the `llama` feature there is no engine and [`Local::problem`] says so.
 mod download;
 #[cfg(feature = "llama")]
@@ -43,6 +43,14 @@ pub struct Request {
     pub grammar: Option<&'static str>,
     pub max_tokens: u32,
     pub temperature: f32,
+}
+
+/// How many samples a second [`Ears`] take.
+pub const HERTZ: u32 = 16_000;
+
+/// Turns speech into text.
+pub trait Ears: Send {
+    fn hear(&mut self, sound: &[f32]) -> Result<String>;
 }
 
 pub trait Engine: Send {

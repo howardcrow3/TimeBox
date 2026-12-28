@@ -24,10 +24,10 @@ tokio = { version = "1", features = ["fs", "io-util"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 
 [target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
-llama-cpp-2 = { version = "=0.1.161", optional = true, default-features = false, features = ["common"] }
+llama-cpp-2 = { version = "=0.1.161", optional = true, default-features = false, features = ["common", "mtmd"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-llama-cpp-2 = { version = "=0.1.161", optional = true, default-features = false, features = ["common", "metal"] }
+llama-cpp-2 = { version = "=0.1.161", optional = true, default-features = false, features = ["common", "metal", "mtmd"] }
 
 [dev-dependencies]
 tempfile = "3"
