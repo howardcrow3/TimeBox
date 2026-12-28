@@ -170,7 +170,8 @@ jobs:
           done
           [ -f voice/sound.wav ] || curl -fsSL --retry 5 -o voice/sound.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
       - run: cargo clippy -p timebox-ai --features llama --all-targets -- -D warnings
-      - run: TIMEBOX_TEST_VOICE="$GITHUB_WORKSPACE/voice" TIMEBOX_TEST_MODEL="$GITHUB_WORKSPACE/model.gguf" cargo test --release -p timebox-ai --features llama -- --ignored --nocapture
+        # One at a time: both want every processor core, and together they say nothing about how fast either is.
+      - run: TIMEBOX_TEST_VOICE="$GITHUB_WORKSPACE/voice" TIMEBOX_TEST_MODEL="$GITHUB_WORKSPACE/model.gguf" cargo test --release -p timebox-ai --features llama -- --ignored --nocapture --test-threads 1
 
   # Proves the same code builds and opens on an iPhone. A build for a real phone needs Apple signing.
   iphone:

@@ -492,6 +492,40 @@ mod tests {
     }
 
     #[test]
+    fn what_was_added_at_the_same_moment_is_in_the_same_order_everywhere() {
+        let (a, b) = (device("a"), device("b"));
+        let id = a.put(&NewItem::own("Milk")).unwrap().id;
+        b.apply(&all(&a)).unwrap();
+        for (s, text) in [(&a, "One"), (&b, "Two")] {
+            s.add_entry(&id, Who::You, "You", text).unwrap();
+            s.add_step(&id, text).unwrap();
+            s.add_list(text).unwrap();
+        }
+        let same = |s: &Store| {
+            let mut changes = all(s);
+            for c in &mut changes {
+                if c.kind != Thing::Task && matches!(c.field.as_str(), "at" | "created_at") {
+                    (c.value, c.at) = (Value::from(7), i64::MAX / 2);
+                }
+            }
+            changes
+        };
+        let (from_a, from_b) = (same(&a), same(&b));
+        a.apply(&[from_a.clone(), from_b.clone()].concat()).unwrap();
+        b.apply(&[from_b, from_a].concat()).unwrap();
+        assert_eq!(seen(&a), seen(&b));
+        assert_eq!(a.lists().unwrap(), b.lists().unwrap());
+        assert_eq!(b.item(&id).unwrap().steps.len(), 2);
+        let mut quick = vec![];
+        for n in 0..20 {
+            quick.push(n.to_string());
+            b.add_list(&n.to_string()).unwrap();
+        }
+        let names = b.lists().unwrap().into_iter().skip(2).map(|l| l.name);
+        assert_eq!(names.collect::<Vec<_>>(), quick);
+    }
+
+    #[test]
     fn any_order_any_number_of_times_gives_the_same() {
         let a = device("a");
         let list = a.add_list("Home").unwrap();
