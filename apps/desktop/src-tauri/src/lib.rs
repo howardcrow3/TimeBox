@@ -1,0 +1,144 @@
+//! The app window and the commands its screens call. All the rules live in `timebox-core`.
+use std::sync::{Mutex, MutexGuard};
+
+use tauri::{Manager, State};
+use timebox_core::{Edit, Entry, Item, List, NewItem, Store, Who};
+
+/// The database, or why it could not be opened, so the window can say so instead of not appearing.
+struct Tasks(Result<Mutex<Store>, String>);
+
+type Answer<T> = Result<T, String>;
+
+impl Tasks {
+    fn store(&self) -> Answer<MutexGuard<'_, Store>> {
+        let store = self.0.as_ref().map_err(Clone::clone)?;
+        store.lock().map_err(|e| e.to_string())
+    }
+}
+
+fn text(e: timebox_core::StoreError) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+fn items(tasks: State<Tasks>) -> Answer<Vec<Item>> {
+    tasks.store()?.items().map_err(text)
+}
+
+#[tauri::command]
+fn history(tasks: State<Tasks>, id: &str) -> Answer<Vec<Entry>> {
+    tasks.store()?.history(id).map_err(text)
+}
+
+#[tauri::command]
+fn add(tasks: State<Tasks>, title: &str) -> Answer<Item> {
+    tasks.store()?.put(&NewItem::own(title)).map_err(text)
+}
+
+#[tauri::command]
+fn note(tasks: State<Tasks>, id: &str, text: &str) -> Answer<()> {
+    let store = tasks.store()?;
+    store
+        .add_entry(id, Who::You, "You", text)
+        .map_err(self::text)
+}
+
+#[tauri::command]
+fn finish(tasks: State<Tasks>, id: &str) -> Answer<()> {
+    tasks.store()?.finish(id).map_err(text)
+}
+
+#[tauri::command]
+fn reopen(tasks: State<Tasks>, id: &str) -> Answer<()> {
+    tasks.store()?.reopen(id).map_err(text)
+}
+
+#[tauri::command]
+fn snooze(tasks: State<Tasks>, id: &str, until: Option<i64>) -> Answer<()> {
+    tasks.store()?.snooze(id, until).map_err(text)
+}
+
+#[tauri::command]
+fn edit(tasks: State<Tasks>, id: &str, edit: Edit) -> Answer<()> {
+    tasks.store()?.edit(id, &edit).map_err(text)
+}
+
+#[tauri::command]
+fn delete(tasks: State<Tasks>, id: &str) -> Answer<()> {
+    tasks.store()?.delete(id).map_err(text)
+}
+
+#[tauri::command]
+fn add_step(tasks: State<Tasks>, id: &str, title: &str) -> Answer<()> {
+    tasks.store()?.add_step(id, title).map_err(text)
+}
+
+#[tauri::command]
+fn check_step(tasks: State<Tasks>, step: &str, done: bool) -> Answer<()> {
+    tasks.store()?.check_step(step, done).map_err(text)
+}
+
+#[tauri::command]
+fn delete_step(tasks: State<Tasks>, step: &str) -> Answer<()> {
+    tasks.store()?.delete_step(step).map_err(text)
+}
+
+#[tauri::command]
+fn lists(tasks: State<Tasks>) -> Answer<Vec<List>> {
+    tasks.store()?.lists().map_err(text)
+}
+
+#[tauri::command]
+fn add_list(tasks: State<Tasks>, name: &str) -> Answer<List> {
+    tasks.store()?.add_list(name).map_err(text)
+}
+
+#[tauri::command]
+fn delete_list(tasks: State<Tasks>, id: &str) -> Answer<()> {
+    tasks.store()?.delete_list(id).map_err(text)
+}
+
+fn open(app: &tauri::App) -> Answer<Mutex<Store>> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Store::open(&dir.join("timebox.db"))
+        .map(Mutex::new)
+        .map_err(text)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default();
+    // First, so a second launch shows the window that is already open and stops there.
+    #[cfg(desktop)]
+    let app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    app.plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            app.manage(Tasks(open(app)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            items,
+            history,
+            add,
+            note,
+            finish,
+            reopen,
+            snooze,
+            edit,
+            delete,
+            add_step,
+            check_step,
+            delete_step,
+            lists,
+            add_list,
+            delete_list
+        ])
+        .run(tauri::generate_context!())
+        .expect("TimeBox could not start");
+}

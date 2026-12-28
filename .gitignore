@@ -1,3 +1,6 @@
 dist/
 node_modules/
 config.json
+target/
+apps/desktop/src-tauri/gen/
+test-results/

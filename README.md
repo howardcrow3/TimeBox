@@ -1,5 +1,23 @@
 # TimeBox
 
+A to-do app for everything that needs its owner. It works on its own with tasks added by hand, and mail and AI services can be connected to it. There are two versions in this repository:
+
+- **The app** for Windows, Mac and iPhone (`crates/`, `apps/desktop/`), being built now.
+- **The web version** (`app/`, `agent/`), a claude.ai artifact, in use until the app replaces it.
+
+## The app
+
+Tauri 2, a Rust core and Svelte 5, like the other Turtlebox apps.
+
+- `crates/timebox-core`: tasks, history, lists, steps, repeats and the SQLite database. No screens and no network.
+- `apps/desktop/src-tauri`: the window and the commands the screens call. The same code builds for iOS.
+- `apps/desktop/src`: the screens. `lib/tasks.ts` decides what shows where.
+- `apps/desktop/e2e/app.mjs`: drives the real app with a throwaway database (Linux).
+
+Run it from `apps/desktop`: `npm ci`, then `npm run tauri dev`. Checks: `cargo test`, `npm run check`, `npm test`. The Build workflow makes unsigned Windows and Mac installers and opens the app on a simulated iPhone.
+
+## The web version
+
 A private to-do page for everything that needs its owner: Claude sessions, Claude projects, email and their own tasks. It is a claude.ai artifact with its own database.
 
 - `app/`: the page. `app.js` holds the screens and only knows tasks. `connectors.js` holds the mail and AI services it can use (Gmail and Claude so far). `style.css` and `dark.css` follow Turtlebox Design 2.0. `icons.json` is made by `icons.mjs` from a turtlebox-ui checkout (Phosphor Icons, MIT).

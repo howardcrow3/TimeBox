@@ -1,0 +1,306 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { api, type Entry, type Item, type List } from './lib/api';
+  import Connections from './lib/Connections.svelte';
+  import Icon from './lib/Icon.svelte';
+  import Medallion from './lib/Medallion.svelte';
+  import Task from './lib/Task.svelte';
+  import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, look, origin, shown, soon, sources } from './lib/tasks';
+
+  let items = $state<Item[]>([]);
+  let lists = $state<List[]>([]);
+  let naming = $state(false);
+  let listName = $state('');
+  let dropping = $state(false);
+  let menu = $state(false);
+  let loaded = $state(false);
+  let problem = $state('');
+  let now = $state(Date.now());
+  let view = $state<View>('you');
+  let selected = $state('');
+  let history = $state<Entry[]>([]);
+  let typed = $state<Record<string, string>>({});
+  let search = $state('');
+  let finding = $state(false);
+  let adding = $state(false);
+  let title = $state('');
+  let toast = $state<{ text: string; undo?: () => void }>();
+  let toastTimer: ReturnType<typeof setTimeout>;
+  let findBox = $state<HTMLInputElement>();
+  let listBox = $state<HTMLInputElement>();
+  let addBox = $state<HTMLInputElement>();
+
+  const wide = () => innerWidth >= 760;
+  const list = $derived(shown(items, view, search, now));
+  const current = $derived(items.find((i) => i.id === selected));
+  const from = $derived(sources(items));
+  const heading = $derived(
+    VIEWS.find((v) => v[0] === view)?.[1] ?? from.find((s) => `from:${s[0]}` === view)?.[1] ?? lists.find((l) => `list:${l.id}` === view)?.name ?? 'Tasks',
+  );
+  // Nothing can be handed off until something is connected.
+  const views = $derived(VIEWS.filter(([k]) => k !== 'working' || from.length || items.some((i) => i.state === 'working')));
+  const parts = $derived(GROUPS.map((_, g) => list.filter((i) => group(i, now) === g)));
+  const place = (i: Item) => lists.find((l) => l.id === i.list && `list:${l.id}` !== view)?.name ?? (i.kind === 'own' ? '' : origin(i));
+  const grouped = $derived(view === 'you' && !search.trim());
+  const EMPTY: Record<string, string> = {
+    you: 'Nothing needs you right now. Press + to add a task.',
+    working: 'Nothing is handed off.',
+    later: 'Nothing snoozed.',
+    done: 'Nothing finished yet.',
+  };
+
+  function say(text: string, undo?: () => void) {
+    toast = { text, undo };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = undefined), undo ? 7000 : 4000);
+  }
+
+  async function reload() {
+    [items, lists] = await Promise.all([api.items(), api.lists()]);
+    now = Date.now();
+    if (selected) history = await api.history(selected);
+  }
+  /** Runs a change, then shows the database as it now is. */
+  async function change(work: () => Promise<unknown>) {
+    try {
+      await work();
+      await reload();
+      return true;
+    } catch (e) {
+      say(`That did not save: ${e}`);
+      return false;
+    }
+  }
+
+  async function select(id: string) {
+    selected = id;
+    history = [];
+    if (!id) return;
+    try {
+      const h = await api.history(id);
+      if (selected === id) history = h;
+    } catch (e) {
+      say(`Could not read this task's history: ${e}`);
+    }
+  }
+  function show(v: View) {
+    view = v;
+    search = '';
+    finding = dropping = menu = false;
+    if (!wide()) void select('');
+  }
+
+  async function add(e: SubmitEvent) {
+    e.preventDefault();
+    if (!title.trim()) return;
+    let made: Item | undefined;
+    const list = view.startsWith('list:') ? view.slice(5) : null;
+    const ok = await change(async () => {
+      made = await api.add(title);
+      if (!list) return;
+      made.list = list;
+      await api.edit(made.id, made);
+    });
+    if (!ok) return;
+    title = '';
+    adding = false;
+    if (!inView(made!, view, now)) view = 'you';
+    if (wide()) await select(made!.id);
+    else say('Added');
+  }
+  async function addList(e: SubmitEvent) {
+    e.preventDefault();
+    if (!listName.trim()) return;
+    let made: List | undefined;
+    if (!(await change(async () => (made = await api.addList(listName))))) return;
+    listName = '';
+    naming = false;
+    show(`list:${made!.id}`);
+  }
+  async function nameList() {
+    naming = true;
+    await tick();
+    listBox?.focus();
+  }
+  async function remove(i: Item) {
+    if (!(await change(async () => { await api.remove(i.id); selected = ''; }))) return;
+    say('Task deleted');
+  }
+  async function finish(i: Item) {
+    const at = list.findIndex((o) => o.id === i.id);
+    const next = list[at + 1] ?? list[at - 1];
+    if (!(await change(() => api.finish(i.id)))) return;
+    say('Marked done', () => void change(() => api.reopen(i.id)).then((ok) => void (ok && select(i.id))));
+    if (selected === i.id) await select(wide() && next ? next.id : '');
+  }
+  async function snooze(i: Item, until: number | null) {
+    if (!(await change(() => api.snooze(i.id, until))) || until == null) return;
+    say(`Back ${full(until, now)}`, () => void change(() => api.snooze(i.id, null)));
+  }
+
+  async function open(what: 'find' | 'add') {
+    if (what === 'find') {
+      finding = !finding;
+      search = '';
+      await tick();
+      findBox?.focus();
+    } else {
+      adding = !adding;
+      await tick();
+      addBox?.focus();
+    }
+  }
+  function keys(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      finding = adding = menu = false;
+      search = '';
+      return;
+    }
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && (e.key === 'n' || e.key === 'f')) {
+      e.preventDefault();
+      if (view === 'connections') view = 'you';
+      if (e.key === 'n' ? !adding : !finding) void open(e.key === 'n' ? 'add' : 'find');
+      return;
+    }
+    if (mod || e.altKey || view === 'connections' || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element).tagName)) return;
+    if (e.key === 'j' || e.key === 'k') {
+      const at = list.findIndex((i) => i.id === selected) + (e.key === 'j' ? 1 : -1);
+      const to = list[Math.max(0, Math.min(list.length - 1, at))];
+      if (to) void select(to.id);
+    } else if (e.key === 'x' && current && current.state !== 'done') void finish(current);
+  }
+
+  async function start() {
+    problem = '';
+    try {
+      await reload();
+      loaded = true;
+      if (wide() && list[0]) await select(list[0].id);
+    } catch (e) {
+      problem = String(e);
+    }
+  }
+  void start();
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(t);
+  });
+</script>
+
+<svelte:window onkeydown={keys} />
+
+{#snippet row(i: Item)}
+  <div class={['row', { on: i.id === selected }]}>
+  {#if i.kind === 'own'}
+    <button class={['tick', { ticked: i.state === 'done' }]} aria-label={i.state === 'done' ? `Reopen ${i.title}` : `Mark ${i.title} done`}
+      onclick={() => (i.state === 'done' ? void change(() => api.reopen(i.id)) : void finish(i))}><Icon name="check" size={14} /></button>
+  {/if}
+  <button class="pick" aria-current={i.id === selected} onclick={() => select(i.id)}>
+    {#if i.kind !== 'own'}<Medallion icon={look(i)[0]} hue={look(i)[1]} />{/if}
+    <span>
+      <b>{i.title}</b>
+      <small>
+        {place(i)}{#if i.state === 'done'}{place(i) && ' · '}Done {day(i.doneAt ?? i.activityAt, now)}
+        {:else if (i.snoozeUntil ?? 0) > now}{place(i) && ' · '}Back {full(i.snoozeUntil!, now)}
+        {:else if i.due != null}{place(i) && ' · '}<span class={{ late: soon(i.due, now) }}>{dueText(i, now)}</span>{/if}
+        {#if i.steps.length}{(place(i) || i.due != null) && ' · '}{i.steps.filter((s) => s.done).length} of {i.steps.length} steps{/if}
+      </small>
+    </span>
+    {#if i.priority === 1}<span class="star" title="Important"><Icon name="star" duo /></span>{/if}
+  </button>
+  </div>
+{/snippet}
+
+<div id="shell" class={{ menu, open: view !== 'connections' && !!current }}>
+  <aside id="nav" class="panel">
+    <button class="btn ico phone" aria-label="Back to the tasks" onclick={() => (menu = false)}><Icon name="arrow-left" /></button><div class="brand"><span class="mark"><Icon name="timer" size={18} duo /></span>TimeBox</div>
+    <nav aria-label="Main">
+      {#snippet link(k: View, name: string, icon: string, count: number)}
+        <button class="nav" title={name} aria-current={view === k ? 'page' : undefined} onclick={() => show(k)}>
+          <Icon name={icon} size={17} duo={view === k} /><span>{name}</span>{#if count}<i>{count}</i>{/if}
+        </button>
+      {/snippet}
+      {#each views as [k, name, icon]}{@render link(k, name, icon, k === 'done' ? 0 : items.filter((i) => inView(i, k, now)).length)}{/each}
+      <div class="lbl">Lists</div>
+      {#each lists as l (l.id)}{@render link(`list:${l.id}`, l.name, 'list', items.filter((i) => inView(i, `list:${l.id}`, now)).length)}{/each}
+      {#if naming}
+        <form class="slot" onsubmit={addList}><input placeholder="List name" aria-label="List name" autocomplete="off" bind:this={listBox} bind:value={listName} onblur={() => !listName.trim() && (naming = false)} /></form>
+      {:else}<button class="nav" title="New list" onclick={nameList}><Icon name="plus" size={17} /><span>New list</span></button>{/if}
+      {#if from.length}<div class="lbl">Where it came from</div>{/if}
+      {#each from as [k, name, icon] (k)}{@render link(`from:${k}`, name, icon, items.filter((i) => inView(i, `from:${k}`, now)).length)}{/each}
+      {@render link('connections', 'Connections', 'plugs', 0)}
+    </nav>
+  </aside>
+
+  {#if view === 'connections'}
+    <Connections />
+  {:else}
+    <section id="left" class="panel" aria-label="Tasks">
+      <div class="lhead">
+        <h1>{heading}</h1>
+        <button class="btn ico" aria-label="Search tasks" aria-expanded={finding} onclick={() => open('find')}><Icon name="magnifying-glass" /></button>
+        <button class="btn ico" aria-label="Add a task" aria-expanded={adding} onclick={() => open('add')}><Icon name="plus" /></button>
+        <button class="btn ico phone" aria-label="Lists and connections" onclick={() => (menu = true)}><Icon name="list" /></button>
+      </div>
+      {#if finding}<div class="slot"><input type="search" placeholder="Search tasks" aria-label="Search tasks" bind:this={findBox} bind:value={search} /></div>{/if}
+      {#if adding}
+        <form class="slot" onsubmit={add}>
+          <input placeholder="What needs doing?" aria-label="New task" autocomplete="off" bind:this={addBox} bind:value={title} />
+          <div class="acts"><button class="btn" type="submit">Add to my list</button></div>
+        </form>
+      {/if}
+      <div id="list">
+        {#if problem}
+          <p class="empty">Your tasks could not be opened: {problem}.</p>
+          <p class="slot"><button class="btn" onclick={start}>Try again</button></p>
+        {:else if loaded && !list.length}
+          <p class="empty">{search.trim() ? 'No task matches that search.' : (EMPTY[view] ?? 'No open tasks from here.')}</p>
+        {:else if grouped}
+          {#each GROUPS as name, g}
+            {#if parts[g]?.length}<h2>{name}</h2>{#each parts[g] as i (i.id)}{@render row(i)}{/each}{/if}
+          {/each}
+        {:else}
+          {#each list as i (i.id)}{@render row(i)}{/each}
+        {/if}
+        {#if view.startsWith('list:')}
+          <p class="drop">
+            {#if dropping}<span>Delete this list? Its tasks stay.</span>
+              <button class="btn" onclick={async () => { const id = view.slice(5); if (await change(() => api.removeList(id))) show('you'); }}>Delete</button><button class="btn" onclick={() => (dropping = false)}>Keep it</button>
+            {:else}<button class="more" onclick={() => (dropping = true)}>Delete list</button>{/if}
+          </p>
+        {/if}
+      </div>
+    </section>
+    {#if current}
+      {#key current.id}
+      <Task
+        item={current} {history} {lists} {now}
+        bind:typed={() => typed[selected] ?? '', (v) => (typed[selected] = v)}
+        onback={() => select('')}
+        onnote={(text) => change(() => api.note(current.id, text))}
+        onfinish={() => finish(current)}
+        onedit={(e) => change(() => api.edit(current.id, e))}
+        onremove={() => remove(current)}
+        onstep={(t) => change(() => api.addStep(current.id, t))}
+        oncheck={(s, d) => change(() => api.checkStep(s, d))}
+        onunstep={(s) => change(() => api.removeStep(s))}
+        onreopen={() => change(() => api.reopen(current.id))}
+        onsnooze={(until) => snooze(current, until)}
+      />
+      {/key}
+    {:else}
+      <main id="right" class="panel" aria-label="Task">{#if items.length}<p class="empty">Pick a task to see its history.</p>{/if}</main>
+    {/if}
+  {/if}
+
+  <nav id="tabs" aria-label="Views">
+    {#each views as [k, name, icon]}
+      <button aria-current={view === k ? 'page' : undefined} onclick={() => show(k)}><Icon name={icon} size={22} duo={view === k} />{name}</button>
+    {/each}
+  </nav>
+</div>
+
+{#if toast}
+  <div id="toast" role="status"><span>{toast.text}</span>{#if toast.undo}<button onclick={() => { toast?.undo?.(); toast = undefined; }}>Undo</button>{/if}</div>
+{/if}

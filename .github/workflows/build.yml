@@ -1,0 +1,86 @@
+# Checks the app, then builds it for each system. The files are unsigned test builds, kept for two weeks.
+name: Build
+
+on:
+  push:
+    paths-ignore: ["app/**", "agent/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: apps/desktop
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - run: npm ci
+      - run: npm run check && npm test && npm run build
+      - run: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+      - run: npm run tauri build -- --debug --no-bundle
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run e2e
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, files: target/release/bundle/nsis/*.exe }
+          - { name: mac-apple-silicon, os: macos-latest, files: target/release/bundle/dmg/*.dmg }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - run: npm ci
+      - run: cargo test -p timebox-core
+      - run: npm run tauri build
+        env:
+          # Signs the Mac app for this computer only, which Apple silicon needs before it runs anything.
+          APPLE_SIGNING_IDENTITY: "-"
+      - uses: actions/upload-artifact@v4
+        with: { name: "TimeBox-${{ matrix.name }}", path: "${{ matrix.files }}", retention-days: 14, if-no-files-found: error }
+
+  # Proves the same code builds and opens on an iPhone. A build for a real phone needs Apple signing.
+  iphone:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios-sim" }
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - run: npm ci
+      - run: npm run tauri ios init
+      - run: npm run tauri ios build -- --debug --target aarch64-sim
+      - name: Open it on a simulated iPhone and take a picture
+        run: |
+          app=$(find src-tauri/gen/apple/build ~/Library/Developer/Xcode/DerivedData -name 'TimeBox.app' -type d | head -1)
+          test -n "$app"
+          phone=$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0)).devices;console.log(Object.values(d).flat().filter(p=>p.name.startsWith("iPhone")).pop().udid)')
+          xcrun simctl boot "$phone" && xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" "$app"
+          xcrun simctl launch "$phone" studio.turtlebox.timebox
+          sleep 20
+          xcrun simctl io "$phone" screenshot iphone.png
+          xcrun simctl spawn "$phone" launchctl list | grep studio.turtlebox.timebox
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: iphone-screenshot, path: apps/desktop/iphone.png, retention-days: 14 }

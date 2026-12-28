@@ -1,0 +1,50 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string };
+export type Repeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
+export type Step = { id: string; title: string; done: boolean };
+export type List = { id: string; name: string };
+export type Edit = Pick<Item, 'title' | 'priority' | 'due' | 'allDay' | 'repeat' | 'list'>;
+export type Item = {
+  id: string;
+  title: string;
+  ask: string;
+  kind: 'mail' | 'ai' | 'own';
+  service: string;
+  reference: string;
+  project: string;
+  from: string;
+  url: string;
+  icon: string;
+  state: 'open' | 'working' | 'done';
+  priority: number;
+  due: number | null;
+  allDay: boolean;
+  repeat: Repeat | null;
+  list: string | null;
+  steps: Step[];
+  snoozeUntil: number | null;
+  options: string[];
+  draft: { service: string; to: string; body: string } | null;
+  createdAt: number;
+  activityAt: number;
+  doneAt: number | null;
+};
+
+export const api = {
+  items: () => invoke<Item[]>('items'),
+  history: (id: string) => invoke<Entry[]>('history', { id }),
+  add: (title: string) => invoke<Item>('add', { title }),
+  note: (id: string, text: string) => invoke<void>('note', { id, text }),
+  finish: (id: string) => invoke<void>('finish', { id }),
+  reopen: (id: string) => invoke<void>('reopen', { id }),
+  edit: (id: string, edit: Edit) => invoke<void>('edit', { id, edit }),
+  remove: (id: string) => invoke<void>('delete', { id }),
+  addStep: (id: string, title: string) => invoke<void>('add_step', { id, title }),
+  checkStep: (step: string, done: boolean) => invoke<void>('check_step', { step, done }),
+  removeStep: (step: string) => invoke<void>('delete_step', { step }),
+  lists: () => invoke<List[]>('lists'),
+  addList: (name: string) => invoke<List>('add_list', { name }),
+  removeList: (id: string) => invoke<void>('delete_list', { id }),
+  snooze: (id: string, until: number | null) => invoke<void>('snooze', { id, until }),
+};

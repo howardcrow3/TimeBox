@@ -1,0 +1,689 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::{repeat, Edit, Entry, Item, Kind, List, NewItem, Repeat, State, Step, Who};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("the task database could not be used: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("that task is not there any more")]
+    NotFound,
+    #[error("write something first")]
+    Empty,
+    #[error("this database was made by a newer version of TimeBox")]
+    TooNew,
+}
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+/// Each entry brings the database from one version to the next. Only ever add to the end.
+const MIGRATIONS: &[&str] = &["
+CREATE TABLE lists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE items (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  ask TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('mail','ai','own')),
+  service TEXT NOT NULL,
+  reference TEXT NOT NULL,
+  project TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  url TEXT NOT NULL,
+  icon TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('open','working','done')),
+  priority INTEGER NOT NULL,
+  due INTEGER,
+  all_day INTEGER NOT NULL DEFAULT 0,
+  repeat TEXT CHECK (repeat IN ('daily','weekdays','weekly','monthly','yearly')),
+  repeat_day INTEGER,
+  list_id TEXT REFERENCES lists (id) ON DELETE SET NULL,
+  repeated_from TEXT REFERENCES items (id) ON DELETE SET NULL,
+  snooze_until INTEGER,
+  options TEXT NOT NULL,
+  draft TEXT,
+  created_at INTEGER NOT NULL,
+  activity_at INTEGER NOT NULL,
+  done_at INTEGER
+) STRICT;
+CREATE UNIQUE INDEX one_per_reference ON items (service, reference) WHERE reference <> '';
+CREATE INDEX items_by_list ON items (list_id);
+CREATE INDEX items_by_repeated_from ON items (repeated_from);
+CREATE TABLE steps (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX steps_by_item ON steps (item_id);
+CREATE TABLE entries (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  who TEXT NOT NULL CHECK (who IN ('you','ai','other')),
+  name TEXT NOT NULL,
+  text TEXT NOT NULL
+) STRICT;
+CREATE INDEX entries_by_item ON entries (item_id, at);
+"];
+
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::ready(conn)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::ready(Connection::open_in_memory()?)
+    }
+
+    fn ready(mut conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        let version: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > MIGRATIONS.len() {
+            return Err(StoreError::TooNew);
+        }
+        for (n, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", n + 1)?;
+            tx.commit()?;
+        }
+        Ok(Self { conn })
+    }
+
+    pub fn items(&self) -> Result<Vec<Item>> {
+        let mut q = self
+            .conn
+            .prepare("SELECT * FROM items ORDER BY activity_at DESC")?;
+        let rows = q.query_map([], item)?;
+        let mut items: Vec<Item> = rows.collect::<rusqlite::Result<_>>()?;
+        let mut steps: HashMap<String, Vec<Step>> = HashMap::new();
+        let mut q = self
+            .conn
+            .prepare("SELECT id, title, done, item_id FROM steps ORDER BY rowid")?;
+        for row in q.query_map([], |r| Ok((r.get(3)?, step(r)?)))? {
+            let (id, step) = row?;
+            steps.entry(id).or_default().push(step);
+        }
+        for i in &mut items {
+            i.steps = steps.remove(&i.id).unwrap_or_default();
+        }
+        Ok(items)
+    }
+
+    pub fn item(&self, id: &str) -> Result<Item> {
+        let mut found = self
+            .conn
+            .query_row("SELECT * FROM items WHERE id = ?1", [id], item)
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+        let mut q = self
+            .conn
+            .prepare("SELECT id, title, done FROM steps WHERE item_id = ?1 ORDER BY rowid")?;
+        found.steps = q.query_map([id], step)?.collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+
+    /// Oldest first.
+    pub fn history(&self, id: &str) -> Result<Vec<Entry>> {
+        let mut q = self.conn.prepare(
+            "SELECT id, at, who, name, text FROM entries WHERE item_id = ?1 ORDER BY at, rowid",
+        )?;
+        let rows = q.query_map([id], |r| {
+            Ok(Entry {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                who: parsed(r, 2, Who::parse)?,
+                name: r.get(3)?,
+                text: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Adds a task. A connector that gives a service and reference already in the list gets the
+    /// existing task brought up to date instead, so checking twice never makes two tasks. An update
+    /// does not reopen a finished task; [`Store::reopen`] does that.
+    pub fn put(&self, new: &NewItem) -> Result<Item> {
+        let title = new.title.trim();
+        if title.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        let now = now();
+        let id: String = self.conn.query_row(
+            "INSERT INTO items (id, title, ask, kind, service, reference, project, sender, url, icon, state,
+               priority, due, options, draft, created_at, activity_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open', ?11, ?12, ?13, ?14, ?15, ?15)
+             ON CONFLICT (service, reference) WHERE reference <> '' DO UPDATE SET
+               title = excluded.title, ask = excluded.ask, project = excluded.project, sender = excluded.sender,
+               url = excluded.url, icon = excluded.icon, priority = excluded.priority, due = excluded.due,
+               options = excluded.options, draft = excluded.draft, activity_at = excluded.activity_at
+             RETURNING id",
+            params![
+                new_id(),
+                title,
+                new.ask,
+                new.kind.as_str(),
+                new.service,
+                new.reference,
+                new.project,
+                new.from,
+                new.url,
+                new.icon,
+                new.priority.clamp(1, 3),
+                new.due,
+                json(&new.options),
+                new.draft.as_ref().map(json),
+                now,
+            ],
+            |r| r.get(0),
+        )?;
+        self.item(&id)
+    }
+
+    pub fn add_entry(&self, id: &str, who: Who, name: &str, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        let now = now();
+        let tx = self.conn.unchecked_transaction()?;
+        self.touch(id)?;
+        tx.execute(
+            "INSERT INTO entries (id, item_id, at, who, name, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![new_id(), id, now, who.as_str(), name, text],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Marks a task done. A repeating one is followed by a fresh copy due the next time.
+    pub fn finish(&self, id: &str) -> Result<()> {
+        let now = now();
+        let was = self.item(id)?;
+        if was.state == State::Done {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        self.change(
+            "UPDATE items SET state = 'done', done_at = ?2 WHERE id = ?1",
+            id,
+            now,
+        )?;
+        if let (Some(every), Some(due)) = (was.repeat, was.due) {
+            let day: Option<u32> =
+                tx.query_row("SELECT repeat_day FROM items WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })?;
+            if let Some(next) = repeat::next(every, due, day, now) {
+                let new_id = new_id();
+                tx.execute(
+                    "INSERT INTO items (id, title, ask, kind, service, reference, project, sender, url, icon, state,
+                       priority, due, all_day, repeat, repeat_day, list_id, repeated_from, options, created_at, activity_at)
+                     SELECT ?2, title, ask, kind, service, '', project, sender, url, icon, 'open',
+                       priority, ?3, all_day, repeat, repeat_day, list_id, id, '[]', ?4, ?4 FROM items WHERE id = ?1",
+                    params![id, new_id, next, now],
+                )?;
+                for s in &was.steps {
+                    tx.execute(
+                        "INSERT INTO steps (id, item_id, title) VALUES (?1, ?2, ?3)",
+                        params![self::new_id(), new_id, s.title],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Takes back [`Store::finish`]. The copy made for the next time goes too, unless the person has
+    /// already done something with it.
+    pub fn reopen(&self, id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.change(
+            "UPDATE items SET state = 'open', done_at = NULL, activity_at = ?2 WHERE id = ?1",
+            id,
+            now(),
+        )?;
+        tx.execute(
+            "DELETE FROM items WHERE repeated_from = ?1 AND state = 'open' AND activity_at = created_at",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn edit(&self, id: &str, e: &Edit) -> Result<()> {
+        let title = e.title.trim();
+        if title.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        // Something can only come back on a date, so without one it does not repeat.
+        let every = e.due.and(e.repeat);
+        let was = self.item(id)?;
+        // Keep the day it was first set for: a task for the 31st goes back to the 31st after February.
+        let same = was.due == e.due && was.repeat == every;
+        let day = e.due.and_then(repeat::day_of_month);
+        self.conn.execute(
+            "UPDATE items SET title = ?2, priority = ?3, due = ?4, all_day = ?5, repeat = ?6, list_id = ?7,
+               repeat_day = CASE WHEN ?8 THEN repeat_day ELSE ?9 END, activity_at = MAX(?10, created_at + 1)
+             WHERE id = ?1",
+            params![
+                id,
+                title,
+                e.priority.clamp(1, 3),
+                e.due,
+                e.all_day,
+                every.map(Repeat::as_str),
+                e.list,
+                same,
+                day,
+                now(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// For good, with its history and steps.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        self.one(self.conn.execute("DELETE FROM items WHERE id = ?1", [id])?)
+    }
+
+    pub fn add_step(&self, id: &str, title: &str) -> Result<()> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        self.touch(id)?;
+        tx.execute(
+            "INSERT INTO steps (id, item_id, title) VALUES (?1, ?2, ?3)",
+            params![new_id(), id, title],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn check_step(&self, step: &str, done: bool) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let id: Option<String> = tx
+            .query_row(
+                "UPDATE steps SET done = ?2 WHERE id = ?1 RETURNING item_id",
+                params![step, done],
+                |r| r.get(0),
+            )
+            .optional()?;
+        self.touch(&id.ok_or(StoreError::NotFound)?)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_step(&self, step: &str) -> Result<()> {
+        self.one(
+            self.conn
+                .execute("DELETE FROM steps WHERE id = ?1", [step])?,
+        )
+    }
+
+    pub fn lists(&self) -> Result<Vec<List>> {
+        let mut q = self
+            .conn
+            .prepare("SELECT id, name FROM lists ORDER BY created_at, rowid")?;
+        let rows = q.query_map([], |r| {
+            Ok(List {
+                id: r.get(0)?,
+                name: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_list(&self, name: &str) -> Result<List> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        let list = List {
+            id: new_id(),
+            name: name.into(),
+        };
+        self.conn.execute(
+            "INSERT INTO lists (id, name, created_at) VALUES (?1, ?2, ?3)",
+            params![list.id, list.name, now()],
+        )?;
+        Ok(list)
+    }
+
+    /// The tasks on it stay, on no list.
+    pub fn delete_list(&self, id: &str) -> Result<()> {
+        self.one(self.conn.execute("DELETE FROM lists WHERE id = ?1", [id])?)
+    }
+
+    fn touch(&self, id: &str) -> Result<()> {
+        self.change(
+            "UPDATE items SET activity_at = MAX(?2, created_at + 1) WHERE id = ?1",
+            id,
+            now(),
+        )
+    }
+
+    fn one(&self, changed: usize) -> Result<()> {
+        match changed {
+            0 => Err(StoreError::NotFound),
+            _ => Ok(()),
+        }
+    }
+
+    /// Hides the task until a time. `None` brings it back now.
+    pub fn snooze(&self, id: &str, until: Option<i64>) -> Result<()> {
+        self.change(
+            "UPDATE items SET snooze_until = ?2 WHERE id = ?1",
+            id,
+            until,
+        )
+    }
+
+    fn change(&self, sql: &str, id: &str, value: impl rusqlite::ToSql) -> Result<()> {
+        self.one(self.conn.execute(sql, params![id, value])?)
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn step(r: &Row) -> rusqlite::Result<Step> {
+    Ok(Step {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        done: r.get(2)?,
+    })
+}
+
+fn json<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).expect("plain text and lists always become JSON")
+}
+
+fn parsed<T>(r: &Row, col: usize, parse: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
+    let s: String = r.get(col)?;
+    parse(&s).ok_or_else(|| bad(col, format!("unknown value {s}")))
+}
+
+fn bad(col: usize, why: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Text, why.into())
+}
+
+fn item(r: &Row) -> rusqlite::Result<Item> {
+    let col = |n: &str| r.as_ref().column_index(n);
+    let draft: Option<String> = r.get("draft")?;
+    let options: String = r.get("options")?;
+    Ok(Item {
+        id: r.get("id")?,
+        title: r.get("title")?,
+        ask: r.get("ask")?,
+        kind: parsed(r, col("kind")?, Kind::parse)?,
+        service: r.get("service")?,
+        reference: r.get("reference")?,
+        project: r.get("project")?,
+        from: r.get("sender")?,
+        url: r.get("url")?,
+        icon: r.get("icon")?,
+        state: parsed(r, col("state")?, State::parse)?,
+        priority: r.get("priority")?,
+        due: r.get("due")?,
+        all_day: r.get("all_day")?,
+        repeat: r
+            .get::<_, Option<String>>("repeat")?
+            .and_then(|s| Repeat::parse(&s)),
+        list: r.get("list_id")?,
+        steps: vec![],
+        snooze_until: r.get("snooze_until")?,
+        options: serde_json::from_str(&options).map_err(|e| bad(0, e.to_string()))?,
+        draft: draft
+            .map(|d| serde_json::from_str(&d))
+            .transpose()
+            .map_err(|e| bad(0, e.to_string()))?,
+        created_at: r.get("created_at")?,
+        activity_at: r.get("activity_at")?,
+        done_at: r.get("done_at")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Draft;
+
+    fn mail(reference: &str, title: &str) -> NewItem {
+        NewItem {
+            kind: Kind::Mail,
+            service: "gmail".into(),
+            reference: reference.into(),
+            from: "A shop".into(),
+            options: vec!["Yes".into(), "No".into()],
+            draft: Some(Draft {
+                service: "gmail".into(),
+                to: "a@example.com".into(),
+                body: "Hi".into(),
+            }),
+            ..NewItem::own(title)
+        }
+    }
+
+    #[test]
+    fn a_task_keeps_everything_it_was_given() {
+        let s = Store::in_memory().unwrap();
+        let i = s.put(&mail("t1", " Ship the camera ")).unwrap();
+        assert_eq!(i.title, "Ship the camera");
+        assert_eq!((i.kind, i.state), (Kind::Mail, State::Open));
+        assert_eq!(i.options, ["Yes", "No"]);
+        assert_eq!(i.draft.as_ref().unwrap().to, "a@example.com");
+        assert_eq!(s.items().unwrap(), [i]);
+    }
+
+    #[test]
+    fn the_same_email_twice_is_one_task_and_keeps_its_history() {
+        let s = Store::in_memory().unwrap();
+        let a = s.put(&mail("t1", "Old")).unwrap();
+        s.add_entry(&a.id, Who::You, "You", "On it").unwrap();
+        s.finish(&a.id).unwrap();
+        let b = s.put(&mail("t1", "New")).unwrap();
+        assert_eq!(
+            (b.id.as_str(), b.title.as_str(), b.state),
+            (a.id.as_str(), "New", State::Done)
+        );
+        assert_eq!(s.items().unwrap().len(), 1);
+        assert_eq!(s.history(&a.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn own_tasks_are_never_merged() {
+        let s = Store::in_memory().unwrap();
+        s.put(&NewItem::own("Milk")).unwrap();
+        s.put(&NewItem::own("Milk")).unwrap();
+        assert_eq!(s.items().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn history_reads_in_order() {
+        let s = Store::in_memory().unwrap();
+        let i = s.put(&NewItem::own("Milk")).unwrap();
+        for t in ["one", "two", "three"] {
+            s.add_entry(&i.id, Who::You, "You", t).unwrap();
+        }
+        let h = s.history(&i.id).unwrap();
+        assert_eq!(
+            h.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+    }
+
+    #[test]
+    fn finish_reopen_and_snooze() {
+        let s = Store::in_memory().unwrap();
+        let id = s.put(&NewItem::own("Milk")).unwrap().id;
+        s.finish(&id).unwrap();
+        assert!(s.item(&id).unwrap().done_at.is_some());
+        s.reopen(&id).unwrap();
+        let i = s.item(&id).unwrap();
+        assert_eq!((i.state, i.done_at), (State::Open, None));
+        s.snooze(&id, Some(99)).unwrap();
+        assert_eq!(s.item(&id).unwrap().snooze_until, Some(99));
+        s.snooze(&id, None).unwrap();
+        assert_eq!(s.item(&id).unwrap().snooze_until, None);
+    }
+
+    fn edit(i: &Item) -> Edit {
+        Edit {
+            title: i.title.clone(),
+            priority: i.priority,
+            due: i.due,
+            all_day: i.all_day,
+            repeat: i.repeat,
+            list: i.list.clone(),
+        }
+    }
+
+    #[test]
+    fn a_repeating_task_comes_back_once_with_its_steps_unticked() {
+        let s = Store::in_memory().unwrap();
+        let i = s.put(&NewItem::own("Water plants")).unwrap();
+        let due = now() + 60_000;
+        s.edit(
+            &i.id,
+            &Edit {
+                due: Some(due),
+                repeat: Some(Repeat::Weekly),
+                ..edit(&i)
+            },
+        )
+        .unwrap();
+        s.add_step(&i.id, "Kitchen").unwrap();
+        s.check_step(&s.item(&i.id).unwrap().steps[0].id, true)
+            .unwrap();
+        s.finish(&i.id).unwrap();
+        s.finish(&i.id).unwrap();
+        let open: Vec<_> = s
+            .items()
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.state == State::Open)
+            .collect();
+        assert_eq!(open.len(), 1);
+        assert!(open[0].due.unwrap() > due);
+        assert_eq!(
+            (open[0].steps[0].title.as_str(), open[0].steps[0].done),
+            ("Kitchen", false)
+        );
+
+        s.reopen(&i.id).unwrap();
+        assert_eq!(s.items().unwrap().len(), 1, "undo takes the next one back");
+
+        s.finish(&i.id).unwrap();
+        let next = s
+            .items()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.state == State::Open)
+            .unwrap();
+        s.add_step(&next.id, "Balcony").unwrap();
+        s.reopen(&i.id).unwrap();
+        assert_eq!(
+            s.items().unwrap().len(),
+            2,
+            "but not once it has been changed"
+        );
+    }
+
+    #[test]
+    fn a_task_without_a_date_does_not_repeat() {
+        let s = Store::in_memory().unwrap();
+        let i = s.put(&NewItem::own("Milk")).unwrap();
+        s.edit(
+            &i.id,
+            &Edit {
+                repeat: Some(Repeat::Daily),
+                ..edit(&i)
+            },
+        )
+        .unwrap();
+        assert_eq!(s.item(&i.id).unwrap().repeat, None);
+    }
+
+    #[test]
+    fn deleting_a_list_keeps_its_tasks_and_deleting_a_task_takes_everything_with_it() {
+        let s = Store::in_memory().unwrap();
+        let l = s.add_list("Home").unwrap();
+        let i = s.put(&NewItem::own("Milk")).unwrap();
+        s.edit(
+            &i.id,
+            &Edit {
+                list: Some(l.id.clone()),
+                ..edit(&i)
+            },
+        )
+        .unwrap();
+        assert_eq!(s.item(&i.id).unwrap().list.as_ref(), Some(&l.id));
+        s.delete_list(&l.id).unwrap();
+        assert_eq!(s.item(&i.id).unwrap().list, None);
+        s.add_step(&i.id, "Oat").unwrap();
+        s.add_entry(&i.id, Who::You, "You", "x").unwrap();
+        s.delete(&i.id).unwrap();
+        let left: i64 = s
+            .conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM steps) + (SELECT COUNT(*) FROM entries)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn empty_text_and_missing_tasks_are_refused() {
+        let s = Store::in_memory().unwrap();
+        assert!(matches!(s.put(&NewItem::own("  ")), Err(StoreError::Empty)));
+        assert!(matches!(s.finish("nope"), Err(StoreError::NotFound)));
+        assert!(matches!(
+            s.add_entry("nope", Who::You, "You", "x"),
+            Err(StoreError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn tasks_are_still_there_after_a_restart_and_a_newer_database_is_left_alone() {
+        let path = std::env::temp_dir().join(format!("timebox-{}.db", uuid::Uuid::new_v4()));
+        Store::open(&path)
+            .unwrap()
+            .put(&NewItem::own("Milk"))
+            .unwrap();
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.items().unwrap()[0].title, "Milk");
+        s.conn.pragma_update(None, "user_version", 99).unwrap();
+        drop(s);
+        assert!(matches!(Store::open(&path), Err(StoreError::TooNew)));
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", path.display()));
+        }
+    }
+}
