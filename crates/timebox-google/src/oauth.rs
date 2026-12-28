@@ -10,6 +10,7 @@ use tokio::net::TcpListener;
 use crate::{Error, Result};
 
 pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+pub const GMAIL_SEND: &str = "https://www.googleapis.com/auth/gmail.send";
 pub const SIGN_IN_SCOPES: [&str; 3] = ["openid", "email", "profile"];
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -125,6 +126,10 @@ struct TokenReply {
     scope: String,
 }
 
+fn scopes(list: &str) -> Vec<String> {
+    list.split_whitespace().map(str::to_string).collect()
+}
+
 /// The `email` claim of an ID token. The token came straight from Google's token endpoint over
 /// TLS, so its signature is not checked again here.
 fn email_from_id_token(id_token: &str) -> Option<String> {
@@ -214,12 +219,7 @@ impl OAuthClient {
             .await?;
         Ok(Tokens {
             email: r.id_token.as_deref().and_then(email_from_id_token),
-            scopes: r
-                .scope
-                .split(' ')
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect(),
+            scopes: scopes(&r.scope),
             access_token: r.access_token,
             refresh_token: r.refresh_token,
             expires_in: r.expires_in,
@@ -249,15 +249,15 @@ impl OAuthClient {
         )))
     }
 
-    /// A fresh access token from a saved refresh token.
-    pub async fn refresh(&self, refresh_token: &str) -> Result<String> {
-        Ok(self
+    /// A fresh access token from a saved refresh token, and what it allows.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<(String, Vec<String>)> {
+        let r = self
             .token_request(vec![
                 ("grant_type", "refresh_token".into()),
                 ("refresh_token", refresh_token.into()),
             ])
-            .await?
-            .access_token)
+            .await?;
+        Ok((r.access_token, scopes(&r.scope)))
     }
 
     /// Run the whole sign-in: listen on a free local port, hand the sign-in address to

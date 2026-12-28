@@ -1,16 +1,16 @@
 <script lang="ts">
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { tick } from 'svelte';
-  import type { Edit, Entry, Item, List } from './api';
+  import { api, type Edit, type Entry, type Item, type List, type Recipients } from './api';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
   import { REPEATS, SERVICES, boxes, bucket, dueFrom, dueText, full, look, morning, origin, soon } from './tasks';
 
   let {
-    item, history, lists, now, canDraft, drafting, ondraft, onsavedraft, typed = $bindable(), onback, onedit, onremove, onstep, oncheck, onunstep, onnote, onfinish, onreopen, onsnooze,
+    item, history, lists, now, canDraft, drafting, ondraft, onsavedraft, onsent, typed = $bindable(), onback, onedit, onremove, onstep, oncheck, onunstep, onnote, onfinish, onreopen, onsnooze,
   }: {
     item: Item; history: Entry[]; lists: List[]; now: number; typed: string;
-    canDraft: boolean; drafting: boolean; ondraft: () => void; onsavedraft: (body: string) => Promise<boolean>;
+    canDraft: boolean; drafting: boolean; ondraft: () => void; onsavedraft: (body: string) => Promise<boolean>; onsent: (to: string) => void;
     onback: () => void; onnote: (text: string) => Promise<boolean>; onfinish: () => void; onreopen: () => void;
     onsnooze: (until: number | null) => void; onedit: (edit: Edit) => Promise<boolean>; onremove: () => void;
     onstep: (title: string) => Promise<boolean>; oncheck: (step: string, done: boolean) => void; onunstep: (step: string) => void;
@@ -29,6 +29,11 @@
   let copied = $state(false);
   let reply = $state<HTMLTextAreaElement>();
   let picking = $state(false);
+  let writing = $state(false);
+  /** Who the reply would go to, while the person is asked about it. */
+  let asking = $state<Recipients>();
+  let going = $state('');
+  let problem = $state('');
   const [date, time] = $derived(boxes(item));
   const own = $derived(item.kind === 'own');
 
@@ -40,6 +45,46 @@
     const box = e.currentTarget;
     if (!box.value.trim() || !(await edit({ title: box.value }))) box.value = item.title;
   }
+  async function write() {
+    writing = true;
+    if (typed.trim() && (await onsavedraft(typed))) typed = '';
+    await tick();
+    reply?.focus();
+  }
+  async function throwAway() {
+    if (!item.draft || (await onsavedraft(''))) writing = false;
+    asking = undefined;
+    problem = '';
+  }
+  /** Runs one step of sending. `what` says it is running. */
+  async function during(what: string, work: () => Promise<unknown>) {
+    going = what;
+    problem = '';
+    try {
+      await work();
+    } catch (e) {
+      problem = String(e);
+      asking = undefined;
+    }
+    going = '';
+  }
+  const ask = () => during('Checking who it goes to…', async () => {
+    const body = reply?.value ?? '';
+    if (!body.trim()) throw 'Write something first.';
+    if (await onsavedraft(body)) asking = await api.replyTo(item.id);
+  });
+  const allow = () => during('Waiting for Google. Finish in your browser, or cancel.', async () => {
+    await api.allowSending(item.id);
+    asking = await api.replyTo(item.id);
+  });
+  const send = () => during('Sending…', async () => {
+    const { to } = asking!;
+    await api.sendReply(item.id, to.map((p) => p.address));
+    asking = undefined;
+    writing = false;
+    onsent(to.map((p) => p.name || p.address).join(', '));
+  });
+  const person = (p: Recipients['to'][number]) => (p.name ? `${p.name} (${p.address})` : p.address);
   async function copy() {
     await navigator.clipboard.writeText(reply?.value ?? '');
     copied = true;
@@ -163,15 +208,27 @@
     {:else if !history.length}
       <p class="note">You added this {full(item.createdAt, now).replace('Today', 'today')}. Notes you write below stay with the task.</p>
     {/if}
-    {#if item.draft && !done}
+    {#if (item.draft || writing) && !done}
       <section class="draft" aria-label="Reply draft">
-        <h3>Reply to {item.draft.to || 'this email'}</h3>
-        <textarea aria-label="Reply draft" bind:this={reply} value={item.draft.body} onchange={(e) => onsavedraft(e.currentTarget.value)}></textarea>
+        <h3>Reply to {item.from || 'this email'}</h3>
+        <textarea aria-label="Reply draft" bind:this={reply} disabled={!!asking || !!going} value={item.draft?.body ?? ''} onchange={(e) => onsavedraft(e.currentTarget.value)}></textarea>
         <div class="acts">
-          <span class="note">Written on this computer. Check it, then send it from your mail: TimeBox can't send email yet.</span>
-          <button class="btn" onclick={() => onsavedraft('')}>Throw away</button>
-          <button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button>
+          {#if going}
+            <span class="note" role="status">{going}</span>
+            {#if asking && !asking.allowed}<button class="btn" onclick={() => api.cancelGoogle()}>Cancel</button>{/if}
+          {:else if asking}
+            <span class="note" role="status">{#if asking.allowed}Send to <b>{asking.to.map(person).join(', ')}</b> from {asking.from}?{:else}TimeBox can only read {asking.from} so far. Google will ask you, once, to let it send too.{/if}</span>
+            <button class="btn" onclick={() => (asking = undefined)}>Not yet</button>
+            {#if asking.allowed}<button class="btn" onclick={send}><Icon name="arrow-up" />Send now</button>
+            {:else}<button class="btn" onclick={allow}>Continue in browser</button>{/if}
+          {:else}
+            <span class="note">You see who it goes to before it is sent.</span>
+            <button class="btn" onclick={throwAway}>Throw away</button>
+            <button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button>
+            <button class="btn" onclick={ask}><Icon name="arrow-up" />Send</button>
+          {/if}
         </div>
+        {#if problem}<p class="fine late" role="alert">{problem}</p>{/if}
       </section>
     {/if}
     <div class="remove">
@@ -186,8 +243,11 @@
     {#if !done && item.options.length}
       <div class="opts">{#each item.options as o}<button class="btn" disabled={busy} onclick={() => save(o)}>{o}</button>{/each}</div>
     {/if}
-    {#if canDraft && item.kind === 'mail' && !done}
-      <div class="opts"><button class="btn" disabled={drafting} onclick={ondraft}><Icon name="sparkle" />{drafting ? 'Writing a reply…' : typed.trim() ? 'Draft a reply saying this' : item.draft ? 'Draft another reply' : 'Draft a reply'}</button></div>
+    {#if item.kind === 'mail' && !done}
+      <div class="opts">
+        {#if !item.draft && !writing}<button class="btn" onclick={write}><Icon name="envelope" />Write a reply</button>{/if}
+        {#if canDraft}<button class="btn" disabled={drafting || !!asking || !!going} onclick={ondraft}><Icon name="sparkle" />{drafting ? 'Writing a reply…' : typed.trim() ? 'Draft a reply saying this' : item.draft ? 'Draft another reply' : 'Draft a reply'}</button>{/if}
+      </div>
     {/if}
     <div class="box">
       <textarea id="reply" rows="1" placeholder="Add a note" aria-label="Note" bind:value={typed} onkeydown={keys}></textarea>

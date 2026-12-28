@@ -184,14 +184,15 @@ pub async fn draft_reply(
     tasks.store()?.set_draft(&id, Some(&draft)).map_err(text)
 }
 
-/// Keeps the person's changes to a draft. An empty one is thrown away.
+/// Keeps what the person wrote as a reply. An empty one is thrown away.
 #[tauri::command]
 pub fn save_draft(tasks: State<Tasks>, id: &str, body: &str) -> Answer<()> {
     let store = tasks.store()?;
-    let was = store.item(id).map_err(text)?.draft;
-    let draft = was.filter(|_| !body.trim().is_empty()).map(|d| Draft {
+    let item = store.item(id).map_err(text)?;
+    let draft = (item.kind == Kind::Mail && !body.trim().is_empty()).then(|| Draft {
+        service: item.service,
+        to: item.from,
         body: body.into(),
-        ..d
     });
     store.set_draft(id, draft.as_ref()).map_err(text)
 }

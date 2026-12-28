@@ -48,6 +48,7 @@ jobs:
           - { name: windows-x64, os: windows-latest }
           - { name: mac-apple-silicon, os: macos-latest }
     runs-on: ${{ matrix.os }}
+    env: { MAC_CERTIFICATE: "${{ secrets.APPLE_CERTIFICATE && 'yes' }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -70,41 +71,40 @@ jobs:
           elif [ -n "$ID" ]; then echo "::warning::Client ID: set, but not in the form Google uses"
           else echo "::warning::Client ID: missing"; fi
           [ -n "$SECRET" ] && echo "Client secret: set" || echo "::warning::Client secret: missing"
-      - name: Get Turtlebox's Apple certificate ready
-        if: inputs.release && runner.os == 'macOS'
-        env:
-          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: |
-          [ -n "$CERTIFICATE" ] || exit 0
-          kc="$RUNNER_TEMP/build.keychain-db"; kp=$(uuidgen)
-          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$kp" "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p "$kp" "$kc"
-          security import "$RUNNER_TEMP/cert.p12" -P "$PASSWORD" -A -t cert -f pkcs12 -k "$kc"
-          # The .p12 may hold an older certificate for the same key. The current one is public, and kept with CeeVee.
-          curl -fsSL -o "$RUNNER_TEMP/current.cer" https://raw.githubusercontent.com/howardcrow3/ceevee/main/.github/signing/developer-id.cer \
-            && security import "$RUNNER_TEMP/current.cer" -k "$kc" -A || echo "Using the certificate in the .p12"
-          security set-key-partition-list -S apple-tool:,apple: -k "$kp" "$kc" > /dev/null
-          security list-keychains -d user -s "$kc" login.keychain-db
-          id=$(security find-identity -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application.*\)".*/\1/p' | head -1)
-          [ -n "$id" ] || { echo "::error::No Developer ID Application certificate in APPLE_CERTIFICATE"; exit 1; }
-          echo "IDENTITY=$id" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/apple-certificate
+        if: inputs.release && runner.os == 'macOS' && env.MAC_CERTIFICATE
+        with: { certificate: "${{ secrets.APPLE_CERTIFICATE }}", password: "${{ secrets.APPLE_CERTIFICATE_PASSWORD }}" }
       - name: Build it
         shell: bash
         run: |
-          # Without a certificate a Mac app is signed for this computer only, which Apple silicon needs before it runs anything.
-          export APPLE_SIGNING_IDENTITY="${IDENTITY:--}"
-          [ -n "$IDENTITY" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-          npm run tauri build -- --features llama ${{ inputs.release && '--config src-tauri/tauri.release.conf.json' || '' }}
+          args=(--features llama)
+          if [ "$RELEASE" = true ]; then args+=(--config src-tauri/tauri.release.conf.json); fi
+          if [ "$RELEASE" = true ] && [ "$RUNNER_OS" = Windows ] && [ -n "$AZURE_CLIENT_ID" ]; then
+            cargo install trusted-signing-cli --locked
+            echo "{\"bundle\":{\"windows\":{\"signCommand\":\"trusted-signing-cli -e $AZURE_SIGNING_ENDPOINT -a $AZURE_SIGNING_ACCOUNT -c $AZURE_SIGNING_PROFILE -d TimeBox %1\"}}}" > sign.json
+            args+=(--config sign.json)
+          fi
+          if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            # Signs a Mac app for this computer only, which Apple silicon needs before it runs anything.
+            export APPLE_SIGNING_IDENTITY=-
+            unset APPLE_ID
+          fi
+          [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          npx tauri build "${args[@]}"
         env:
+          RELEASE: ${{ inputs.release }}
           VITE_BUILD: ${{ !inputs.release && github.run_number || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.release && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.release && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
           # Without these the build works, but has no Google sign-in button.
           TIMEBOX_GOOGLE_CLIENT_ID: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_ID }}
           TIMEBOX_GOOGLE_CLIENT_SECRET: ${{ secrets.TIMEBOX_GOOGLE_CLIENT_SECRET }}
@@ -115,6 +115,18 @@ jobs:
           [ -n "$ID" ] || exit 0
           app=../../target/release/timebox-desktop; [ -f "$app" ] || app=$app.exe
           grep -aqF "$ID" "$app" && echo "The Google client is in the app"
+      - name: Check the signatures of a release
+        if: inputs.release
+        shell: bash
+        run: |
+          cd ../../target/release/bundle
+          if [ "$RUNNER_OS" = Windows ] && [ -n "$AZURE" ]; then
+            powershell -NoProfile -Command '$s = Get-AuthenticodeSignature (Get-Item nsis/*-setup.exe); "$($s.Status), signed by $($s.SignerCertificate.Subject)"; if ($s.Status -ne "Valid") { exit 1 }'
+          elif [ "$RUNNER_OS" = macOS ]; then
+            codesign --verify --deep --strict macos/TimeBox.app
+            if [ -n "$APPLE" ]; then spctl -a -t exec -vv macos/TimeBox.app; xcrun stapler validate macos/TimeBox.app; fi
+          fi
+        env: { AZURE: "${{ secrets.AZURE_CLIENT_ID }}", APPLE: "${{ secrets.APPLE_CERTIFICATE }}" }
       - name: Gather the installer, and for a release the update file and its signature
         shell: bash
         run: |

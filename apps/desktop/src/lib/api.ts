@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string; imported: boolean };
 export type Ai = { unavailable: string; on: boolean; here: boolean; getting: boolean; gotBytes: number; sizeBytes: number; problem: string };
+export type Recipients = { to: { name: string; address: string }[]; from: string; allowed: boolean };
 export type Update = { version: string };
 export type Repeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
 export type Step = { id: string; title: string; done: boolean };
@@ -60,6 +61,9 @@ export const api = {
   aiStop: () => invoke<void>('ai_stop'),
   aiTurnOff: () => invoke<void>('ai_turn_off'),
   draftReply: (id: string, say: string) => invoke<void>('draft_reply', { id, say }),
+  replyTo: (id: string) => invoke<Recipients>('reply_to', { id }),
+  allowSending: (id: string) => invoke<void>('allow_sending', { id }),
+  sendReply: (id: string, to: string[]) => invoke<Item>('send_reply', { id, to }),
   saveDraft: (id: string, body: string) => invoke<void>('save_draft', { id, body }),
   pendingUpdate: () => invoke<Update | null>('pending_update'),
   checkUpdate: () => invoke<Update | null>('check_update'),

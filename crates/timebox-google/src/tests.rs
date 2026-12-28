@@ -202,12 +202,15 @@ async fn refreshing_returns_a_new_access_token() {
     let (base, log) = http(vec![(
         "/token",
         200,
-        "{\"access_token\":\"NEW\",\"expires_in\":3599}".into(),
+        "{\"access_token\":\"NEW\",\"expires_in\":3599,\"scope\":\"openid a/b\"}".into(),
     )])
     .await;
     let mut c = OAuthClient::google("cid", None);
     c.token_url = format!("{base}/token");
-    assert_eq!(c.refresh("RT").await.unwrap(), "NEW");
+    assert_eq!(
+        c.refresh("RT").await.unwrap(),
+        ("NEW".into(), vec!["openid".into(), "a/b".into()])
+    );
     assert!(log.lock().unwrap()[0].contains("grant_type=refresh_token"));
     let (base, _) = http(vec![("/token", 400, "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}".into())]).await;
     c.token_url = format!("{base}/token");
@@ -392,4 +395,46 @@ async fn a_mailbox_that_was_signed_out_says_so() {
     let (base, _) = http(vec![("/gmail", 401, "{}".into())]).await;
     let e = Gmail::with_base("T", &base).threads("is:starred", 1).await;
     assert!(matches!(e, Err(Error::SignedOut)));
+}
+
+#[tokio::test]
+async fn a_reply_goes_to_whoever_wrote_last_and_stays_in_the_conversation() {
+    let m = "From: Dana <d@example.com>\r\nReply-To: Orders <orders@example.com>\r\nSubject: Your order\r\nMessage-ID: <2@x>\r\nReferences: <1@x>\r\n\r\nWhich one?";
+    let (base, log) = http(vec![
+        ("/gmail/v1/users/me/threads/t1", 200, r#"{"messages":[{"id":"m1","labelIds":[],"internalDate":"10"},{"id":"m2","labelIds":["SENT"],"internalDate":"20"}]}"#.into()),
+        ("/gmail/v1/users/me/messages/m1", 200, format!("{{\"raw\":\"{}\"}}", URL_SAFE_NO_PAD.encode(m))),
+        ("/gmail/v1/users/me/messages/send", 200, r#"{"id":"m3"}"#.into()),
+    ])
+    .await;
+    let gmail = Gmail::with_base("T", &base);
+    let letter = crate::Letter::answering(&gmail, "t1").await.unwrap();
+    assert_eq!(letter.to.len(), 1);
+    assert_eq!(letter.to[0].address, "orders@example.com");
+    let id = letter.send(&gmail, "The blue one.\n\nCafé at 9?").await;
+    assert_eq!(id.unwrap(), "m3");
+    let log = log.lock().unwrap();
+    let sent: Vec<_> = log.iter().filter(|l| l.starts_with("POST")).collect();
+    assert_eq!(sent.len(), 1);
+    let body: serde_json::Value =
+        serde_json::from_str(sent[0].split_once(" || ").unwrap().1).unwrap();
+    assert_eq!(body["threadId"], "t1");
+    let raw = URL_SAFE_NO_PAD
+        .decode(body["raw"].as_str().unwrap())
+        .unwrap();
+    let mail = mail_parser::MessageParser::default().parse(&raw).unwrap();
+    assert_eq!(mail.subject(), Some("Re: Your order"));
+    assert_eq!(mail.in_reply_to().as_text(), Some("2@x"));
+    assert_eq!(mail.references().as_text_list().unwrap(), ["1@x", "2@x"]);
+    assert_eq!(
+        mail.body_text(0).unwrap().replace("\r\n", "\n").trim_end(),
+        "The blue one.\n\nCafé at 9?"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_gmail_refuses_is_not_tried_again() {
+    let (base, log) = http(vec![("/gmail", 503, "{}".into())]).await;
+    let e = Gmail::with_base("T", &base).send("t1", b"x").await;
+    assert!(e.unwrap_err().to_string().contains("did not send it"));
+    assert_eq!(log.lock().unwrap().len(), 1);
 }

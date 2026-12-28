@@ -27,7 +27,10 @@ To release: raise `version` in `Cargo.toml` (nothing else holds it), add a secti
 Repository secrets it uses, with the same values as CeeVee's (`docs/RELEASE_SETUP.md` in the ceevee repository says how to make each):
 
 - `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: required. The key signs update files, and its public half is in `tauri.conf.json`. A copy accepts nothing signed with another key, so never replace it.
+- `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET`, and the variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`: optional. Without them the Windows installer is unsigned and Windows warns about it.
 - `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`: optional. Without them macOS warns when TimeBox is first opened.
+
+The **Check release secrets** workflow, also run by hand, tries each of them on a throwaway file.
 
 Copies look at `dl.turtlebox.studio/timebox/` first and at GitHub when nothing is there. The first starts being used once the variables `AWS_ROLE_ARN`, `AWS_REGION` and `DOWNLOAD_BUCKET` are set. GitHub only works while this repository is public.
 

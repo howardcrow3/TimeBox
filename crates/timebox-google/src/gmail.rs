@@ -1,4 +1,4 @@
-//! Read-only Gmail over the REST API.
+//! Gmail over the REST API: reading, and sending a reply.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -86,6 +86,38 @@ impl Gmail {
                 "the server answered {status}: {message} ({reason})"
             )));
         }
+    }
+
+    /// Sends one finished email into a conversation and gives back its id. Never tried twice: an
+    /// attempt that failed on the way back may have been sent.
+    pub async fn send(&self, thread: &str, raw: &[u8]) -> Result<String> {
+        let body = serde_json::json!({ "threadId": thread, "raw": URL_SAFE_NO_PAD.encode(raw) });
+        let resp = self
+            .http
+            .post(format!("{}/gmail/v1/users/me/messages/send", self.base))
+            .bearer_auth(&self.token)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_connect() {
+                    err("could not be reached, so nothing was sent")
+                } else {
+                    err("stopped answering. Look in your Sent mail before you send this again")
+                }
+            })?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 401 {
+            return Err(Error::SignedOut);
+        }
+        if !status.is_success() {
+            let (reason, message) = google_error(&text);
+            return Err(err(format!("did not send it: {message} ({reason})")));
+        }
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        Ok(v["id"].as_str().unwrap_or_default().to_string())
     }
 
     /// The address of the signed-in mailbox.

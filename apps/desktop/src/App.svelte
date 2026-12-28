@@ -309,6 +309,11 @@
         item={current} {history} {lists} {now} canDraft={!!ai?.on} drafting={!!drafting[current.id]}
         ondraft={() => draft(current.id)}
         onsavedraft={(body) => change(() => api.saveDraft(current.id, body))}
+        onsent={async (to) => {
+          const { id } = current;
+          await reload();
+          say(`Sent to ${to}, and marked done`, () => void change(() => api.reopen(id)).then((ok) => void (ok && select(id))));
+        }}
         bind:typed={() => typed[selected] ?? '', (v) => (typed[selected] = v)}
         onback={() => select('')}
         onnote={(text) => change(() => api.note(current.id, text))}

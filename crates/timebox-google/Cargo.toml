@@ -1,6 +1,6 @@
 [package]
 name = "timebox-google"
-description = "Sign in with Google, and turn starred Gmail conversations into tasks. Read-only."
+description = "Sign in with Google, and turn Gmail conversations into tasks and reply to them."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

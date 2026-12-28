@@ -18,6 +18,7 @@ jobs:
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           MAIN: ${{ github.event.repository.default_branch }}
+          AZURE: ${{ secrets.AZURE_CLIENT_ID }}
           APPLE: ${{ secrets.APPLE_CERTIFICATE && secrets.APPLE_CERTIFICATE_PASSWORD && secrets.APPLE_ID && secrets.APPLE_PASSWORD && secrets.APPLE_TEAM_ID && 'yes' }}
         run: |
           stop() { echo "::error::$1"; exit 1; }
@@ -26,6 +27,7 @@ jobs:
           [ -n "$KEY" ] || stop "The secret TAURI_SIGNING_PRIVATE_KEY is missing. Without it installed copies would refuse the update."
           git ls-remote --exit-code origin "refs/tags/v$v" && stop "$v is already released. Raise the version in Cargo.toml."
           grep -q "^## $v$" CHANGELOG.md || stop "CHANGELOG.md has no section for $v"
+          [ -n "$AZURE" ] || echo "::warning::AZURE_CLIENT_ID is not set, so the Windows installer will not be signed"
           [ -n "$APPLE" ] || echo "::warning::The Apple secrets are not all set, so the Mac app will not be signed by Turtlebox"
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
