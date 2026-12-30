@@ -40,8 +40,11 @@ try {
     await add('Book the dentist');
     await add('Order printer ink');
     await add('Pay rent');
+    assert.equal(await run(`return document.activeElement.getAttribute('aria-label') + document.activeElement.value`), 'Add a task');
+    await shot('add');
   });
   await step('sets a due date, a repeat and a star', async () => {
+    await click('Pay rent');
     await click('Due tomorrow');
     await sees('.row.on', 'Tomorrow');
     await set('Repeat', 'monthly');
@@ -80,6 +83,20 @@ try {
     await click('Done');
     await sees('#list', 'Nothing finished yet');
     await click('For you');
+  });
+  await step('adds a task that is due, and stars it in the list', async () => {
+    await click('Add a task');
+    await click('Today');
+    await add('Water the plants');
+    await sees('.row.fresh', 'Today');
+    await add('Buy soil');
+    await sees('.row.fresh', 'Today', true);
+    await click('Star Buy soil');
+    await sees('.row.fresh:has([aria-pressed=true])', 'Buy soil');
+    for (const t of ['Water the plants', 'Buy soil']) {
+      await click(`Mark ${t} done`);
+      await sees('#list', t, true);
+    }
   });
   await step('snoozes', async () => {
     await click('Order printer ink');
@@ -178,6 +195,8 @@ try {
     await click('Back to the list');
     await sees('#left h1', 'For you');
     await shot('phone-list');
+    await click('Add a task');
+    await shot('phone-add');
     await click('Fix the gate');
     await shot('phone-task');
     const wide = await run('return document.documentElement.scrollWidth - innerWidth');
@@ -204,7 +223,6 @@ try {
     fs.writeFileSync(kept, String(Number(fs.readFileSync(kept)) - 14 * 864e5));
     await launch();
     await sees('#nav', 'Trial ended');
-    await click('Add a task');
     await sees('#left', 'Your 14-day trial has ended');
     await assert.rejects(asClaude('add_task', { title: 'One more' }), /trial has ended/);
     await click('Fix the gate');

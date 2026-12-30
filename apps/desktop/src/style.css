@@ -51,16 +51,29 @@ svg{flex:none;display:block}
 .lhead .btn.ico[aria-expanded=true]{background:var(--selected)}
 .slot{padding:2px 16px 8px}
 .slot input{width:100%;height:36px;border:0;border-radius:10px;padding:0 12px;background:var(--sunken);box-shadow:var(--well);color:var(--ink)}
-.slot .acts{display:flex;gap:8px;margin-top:8px}
 #list{overflow-y:auto;flex:1;padding:0 8px 14px}
 #list h2{font-size:12px;font-weight:400;letter-spacing:0;color:var(--muted);padding:12px 12px 4px}
 .row{display:flex;border-radius:12px}
 .pick{flex:1;display:flex;gap:12px;padding:11px 12px;text-align:start}
-.pick>span:not(.med):not(.star){flex:1}
+.pick>span:not(.med){flex:1}
 .tick{flex:none;align-self:flex-start;width:22px;height:22px;margin:10px 0 0 12px;border-radius:50%;display:grid;place-items:center;color:transparent;box-shadow:inset 0 0 0 1.5px var(--muted)}
 .tick:hover{color:var(--muted)}
 .tick.ticked{color:var(--on-accent);background:var(--accent);box-shadow:none}
-.star{color:var(--accent)}
+.fav{flex:none;width:40px;display:grid;place-items:center;border-radius:12px;color:var(--muted)}
+.fav:hover{color:var(--ink)}
+.star,.star:hover{color:var(--accent)}
+/* adding a task */
+.new{margin:4px 12px 12px;border-radius:14px;background:var(--sunken);box-shadow:var(--well)}
+.new:focus-within{outline:2px solid var(--accent)}
+.new .line{display:flex;align-items:center;gap:12px;padding:0 8px 0 14px;color:var(--muted)}
+.new .line input{flex:1;height:46px;border:0;outline:0;background:none;color:var(--ink)}
+.new .line input::placeholder{color:var(--ink)}
+.days{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 10px}
+.day,.days input{height:30px;padding:0 11px;border:0;border-radius:9px;font-size:12.5px;font-weight:500;color:var(--ink);background:var(--raised-2);box-shadow:var(--sheen),var(--elev-1)}
+.day[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+#left .over{padding:10px 16px 14px;margin:0}
+@media(prefers-reduced-motion:no-preference){.fresh{animation:fresh 1.6s ease-out}}
+@keyframes fresh{from{background:var(--accent-soft)}}
 .row:hover{background:var(--hover)}
 .row.on{background:var(--raised-2);box-shadow:var(--sheen),var(--elev-2)}
 .row b{display:block;font-size:13px;font-weight:600;line-height:1.35;color:var(--ink);overflow-wrap:anywhere}
@@ -140,7 +153,7 @@ body{font-size:14.5px}
 #nav{display:none}.phone{display:inline-flex}
 #left{flex:1;background:none;box-shadow:none;border-radius:0}
 .lhead{padding:20px 16px 8px}.lhead h1{font-size:22px}
-#list{padding:0 12px 100px}
+#list{padding:0 12px 14px}#list:last-child{padding-bottom:100px}
 .row{background:var(--raised);border-radius:0;box-shadow:none!important}.pick{padding:13px 14px}.tick{margin-top:12px}.tick:after{content:"";position:absolute;width:44px;height:44px}
 .row b{font-size:14.5px}.row small{font-size:12.5px}
 .row:first-child,h2+.row{border-radius:18px 18px 0 0}
@@ -157,7 +170,7 @@ body{font-size:14.5px}
 #tabs{position:fixed;z-index:4;left:12px;right:12px;bottom:14px;padding:4px;display:flex;border-radius:20px;background:var(--raised-2);box-shadow:var(--sheen),var(--elev-2)}
 #tabs button{flex:1;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11.5px;font-weight:500;color:var(--muted)}
 #tabs [aria-current=page]{font-weight:600;color:var(--ink)}#tabs [aria-current=page] svg{color:var(--accent)}
-#toast{bottom:90px}}
+#toast{bottom:160px}}
 @media(prefers-reduced-motion:no-preference){.btn,.nav,.row{transition:background .12s}}
 
 /* a task's own details */
@@ -190,7 +203,14 @@ body{font-size:14.5px}
 @media(max-width:759px){
 #shell{padding-top:env(safe-area-inset-top)}
 #tabs{bottom:calc(14px + env(safe-area-inset-bottom))}
-.reply{padding-bottom:calc(16px + env(safe-area-inset-bottom))}}
+.reply{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+#shell{height:calc(100dvh - var(--covered,0px))}
+.fav{width:46px}
+.new{margin:4px 12px calc(86px + env(safe-area-inset-bottom));background:var(--raised-2);box-shadow:var(--sheen),var(--elev-1)}
+.new .line input{height:52px;font-size:16px}.day,.days input{height:40px;padding:0 14px;font-size:14px;background:var(--sunken);box-shadow:none}.days input{font-size:16px}
+#left .over{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+.typing #tabs{display:none}.typing .new{margin-bottom:10px}.typing .reply{padding-bottom:10px}
+.typing #toast{bottom:calc(var(--covered) + 116px)}}
 .cards .acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 10px;font-size:12.5px;color:var(--muted)}
 .fine{font-size:12px;line-height:1.5;color:var(--muted);margin:4px 0 8px}
 .fine b{color:var(--ink);font-weight:600}

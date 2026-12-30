@@ -2,6 +2,11 @@
 
 The Release workflow puts the section of the version it releases on the release's page.
 
+## 0.1.3
+
+- Adding a task is quicker, and the same on every device: type in "Add a task" at the bottom of the list and press Enter. The box stays ready for the next one. Pick Today, Tomorrow or a date there if the task has one.
+- Star a task straight from the list.
+
 ## 0.1.2
 
 - Keep the same tasks on all your computers. They are locked before they leave, so only your devices can read them, and nothing your emails say is sent. Turn it on under Connections, and keep the recovery code it shows.

@@ -72,9 +72,8 @@ export function computer(port, more = {}) {
   }
   /** Adds a task by hand. */
   async function add(title) {
-    await click('Add a task');
-    await type('New task', `${title}\n`);
-    await sees('.row.on', title);
+    await type('Add a task', `${title}\n`);
+    await sees('.row.fresh', title);
   }
   function end() {
     driver.kill();

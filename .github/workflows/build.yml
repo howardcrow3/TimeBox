@@ -200,6 +200,14 @@ jobs:
           sleep 20
           xcrun simctl io "$phone" screenshot iphone.png
           xcrun simctl spawn "$phone" launchctl list | grep studio.turtlebox.timebox
+          echo "UDID=$phone" >> "$GITHUB_ENV"
+      - name: Add tasks on it, with the keyboard on the screen
+        run: |
+          npm install --global --no-fund --no-audit appium@3
+          appium driver install xcuitest
+          (appium --log-level warn > appium.log 2>&1 &)
+          curl -sS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:4723/status
+          node e2e/iphone.mjs || { tail -50 appium.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: iphone-screenshot, path: apps/desktop/iphone.png, retention-days: 14 }
+        with: { name: iphone-screenshot, path: "apps/desktop/iphone*.png", retention-days: 14 }

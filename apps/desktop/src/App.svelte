@@ -9,7 +9,7 @@
   import Medallion from './lib/Medallion.svelte';
   import Task from './lib/Task.svelte';
   import UpdateBanner from './lib/UpdateBanner.svelte';
-  import { GROUPS, VIEWS, type View, day, dueText, full, group, inView, joined, look, origin, shown, soon, sources, trialText } from './lib/tasks';
+  import { GROUPS, VIEWS, type View, boxes, day, dueFrom, dueText, full, group, inView, joined, look, morning, origin, shown, soon, sources, trialText } from './lib/tasks';
 
   let items = $state<Item[]>([]);
   let accounts = $state<Account[]>([]);
@@ -40,8 +40,14 @@
   let typed = $state<Record<string, string>>({});
   let search = $state('');
   let finding = $state(false);
+  /** The person is in the add bar, so it shows its dates. */
   let adding = $state(false);
   let title = $state('');
+  /** The day the next task is due, as a date box writes it. */
+  let due = $state('');
+  let picking = $state(false);
+  /** The task just added, to show where it went. */
+  let fresh = $state('');
   let toast = $state<{ text: string; undo?: () => void }>();
   let toastTimer: ReturnType<typeof setTimeout>;
   let findBox = $state<HTMLInputElement>();
@@ -60,8 +66,11 @@
   const parts = $derived(GROUPS.map((_, g) => list.filter((i) => group(i, now) === g)));
   const place = (i: Item) => lists.find((l) => l.id === i.list && `list:${l.id}` !== view)?.name ?? (i.kind === 'own' ? '' : origin(i));
   const grouped = $derived(view === 'you' && !search.trim());
+  /** Where a new task would show. Elsewhere there is no add bar. */
+  const canAdd = $derived((view === 'you' || view === 'from:own' || view.startsWith('list:')) && !search.trim());
+  const days = $derived([['Today', 0], ['Tomorrow', 1]].map(([name, n]) => [name, boxes({ due: morning(Number(n), now), allDay: true })[0]] as [string, string]));
   const EMPTY: Record<string, string> = {
-    you: 'Nothing needs you right now. Press + to add a task.',
+    you: 'Nothing needs you right now.',
     working: 'Nothing is handed off.',
     later: 'Nothing snoozed.',
     done: 'Nothing finished yet.',
@@ -112,21 +121,34 @@
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
-    let made: Item | undefined;
+    const text = title;
+    if (!text.trim()) return;
+    const when = dueFrom(due, '');
     const list = view.startsWith('list:') ? view.slice(5) : null;
+    // Empty at once and still in the box, so the next task can be typed straight away.
+    title = due = '';
+    picking = false;
+    addBox?.focus();
+    let made: Item | undefined;
     const ok = await change(async () => {
-      made = await api.add(title);
-      if (!list) return;
-      made.list = list;
-      await api.edit(made.id, made);
+      made = await api.add(text);
+      if (list || when.due != null) await api.edit(made.id, { ...made, ...when, list });
     });
-    if (!ok) return;
-    title = '';
-    adding = false;
-    if (!inView(made!, view, now)) view = 'you';
-    if (wide()) await select(made!.id);
-    else say('Added');
+    if (!ok) return void (title ||= text);
+    fresh = made!.id;
+    await tick();
+    document.querySelector('.row.fresh')?.scrollIntoView({ block: 'nearest' });
+  }
+  async function pick() {
+    picking = true;
+    await tick();
+    const box = document.querySelector<HTMLInputElement>('.new input[type=date]');
+    box?.focus();
+    try {
+      box?.showPicker();
+    } catch {
+      // Not every system lets the app open it. The box itself still does.
+    }
   }
   async function addList(e: SubmitEvent) {
     e.preventDefault();
@@ -171,29 +193,30 @@
     drafting[id] = false;
   }
 
-  async function open(what: 'find' | 'add') {
-    if (what === 'find') {
-      finding = !finding;
-      search = '';
-      await tick();
-      findBox?.focus();
-    } else {
-      adding = !adding;
-      await tick();
-      addBox?.focus();
-    }
+  async function find() {
+    finding = !finding;
+    search = '';
+    await tick();
+    findBox?.focus();
+  }
+  async function toAdd() {
+    if (!canAdd) show('you');
+    await tick();
+    addBox?.focus();
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') {
-      finding = adding = menu = false;
+      finding = menu = false;
       search = '';
+      if (e.target === addBox) addBox?.blur();
       return;
     }
     const mod = e.metaKey || e.ctrlKey;
     if (mod && (e.key === 'n' || e.key === 'f')) {
       e.preventDefault();
+      if (e.key === 'n') return void toAdd();
       if (view === 'connections') view = 'you';
-      if (e.key === 'n' ? !adding : !finding) void open(e.key === 'n' ? 'add' : 'find');
+      if (!finding) void find();
       return;
     }
     if (mod || e.altKey || view === 'connections' || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element).tagName)) return;
@@ -221,12 +244,32 @@
     const t = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(t);
   });
+  // The iPhone lays its keyboard over the page and pushes the page up. This makes the page as tall as what is left
+  // instead, so the box being typed in and the list are both in sight.
+  $effect(() => {
+    const seen = visualViewport;
+    if (!seen || !matchMedia('(pointer:coarse)').matches) return;
+    const root = document.documentElement;
+    const fit = () => {
+      if (seen.scale > 1.01) return;
+      const covered = root.clientHeight - seen.height;
+      root.classList.toggle('typing', covered > 120);
+      root.style.setProperty('--covered', covered > 120 ? `${covered}px` : '0px');
+      if (covered > 120) scrollTo(0, 0);
+    };
+    seen.addEventListener('resize', fit);
+    seen.addEventListener('scroll', fit);
+    return () => {
+      seen.removeEventListener('resize', fit);
+      seen.removeEventListener('scroll', fit);
+    };
+  });
 </script>
 
 <svelte:window onkeydown={keys} />
 
 {#snippet row(i: Item)}
-  <div class={['row', { on: i.id === selected }]}>
+  <div class={['row', { on: i.id === selected, fresh: i.id === fresh }]}>
   {#if i.kind === 'own'}
     <button disabled={locked} class={['tick', { ticked: i.state === 'done' }]} aria-label={i.state === 'done' ? `Reopen ${i.title}` : `Mark ${i.title} done`}
       onclick={() => (i.state === 'done' ? void change(() => api.reopen(i.id)) : void finish(i))}><Icon name="check" size={14} /></button>
@@ -242,8 +285,11 @@
         {#if i.steps.length}{(place(i) || i.due != null) && ' · '}{i.steps.filter((s) => s.done).length} of {i.steps.length} steps{/if}
       </small>
     </span>
-    {#if i.priority === 1}<span class="star" title="Important"><Icon name="star" duo /></span>{/if}
   </button>
+  {#if i.state !== 'done'}
+    <button class={['fav', { star: i.priority === 1 }]} disabled={locked} aria-pressed={i.priority === 1} aria-label="Star {i.title}" title="Important"
+      onclick={() => change(() => api.edit(i.id, { ...i, priority: i.priority === 1 ? 3 : 1 }))}><Icon name="star" size={17} duo={i.priority === 1} /></button>
+  {/if}
   </div>
 {/snippet}
 
@@ -281,19 +327,10 @@
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">
         <h1>{heading}</h1>
-        <button class="btn ico" aria-label="Search tasks" aria-expanded={finding} onclick={() => open('find')}><Icon name="magnifying-glass" /></button>
-        <button class="btn ico" aria-label="Add a task" aria-expanded={adding} onclick={() => open('add')}><Icon name="plus" /></button>
+        <button class="btn ico" aria-label="Search tasks" aria-expanded={finding} onclick={find}><Icon name="magnifying-glass" /></button>
         <button class="btn ico phone" aria-label="Lists and connections" onclick={() => (menu = true)}><Icon name="list" /></button>
       </div>
       {#if finding}<div class="slot"><input type="search" placeholder="Search tasks" aria-label="Search tasks" bind:this={findBox} bind:value={search} /></div>{/if}
-      {#if adding && locked}
-        <p class="slot fine">Your 14-day trial has ended, so TimeBox is view only. You can still look at everything and export it.</p>
-      {:else if adding}
-        <form class="slot" onsubmit={add}>
-          <input placeholder="What needs doing?" aria-label="New task" autocomplete="off" bind:this={addBox} bind:value={title} />
-          <div class="acts"><button class="btn" type="submit">Add to my list</button>{#if voice?.on}<Mic onsaid={(t) => { title = joined(title, t.replace(/\.$/, '')); addBox?.focus(); }} onproblem={say} />{/if}</div>
-        </form>
-      {/if}
       <div id="list">
         {#if problem}
           <p class="empty">Your tasks could not be opened: {problem}.</p>
@@ -315,6 +352,27 @@
           </p>
         {/if}
       </div>
+      {#if locked}
+        <p class="slot fine over">Your 14-day trial has ended, so TimeBox is view only. You can still look at everything and export it.</p>
+      {:else if canAdd}
+        <form class="new" onsubmit={add} onfocusin={() => (adding = true)} onfocusout={(e) => (adding = e.currentTarget.contains(e.relatedTarget as Node | null))}>
+          <div class="line">
+            <Icon name="plus" size={18} />
+            <input placeholder="Add a task" aria-label="Add a task" autocomplete="off" enterkeyhint="enter" bind:this={addBox} bind:value={title} />
+            {#if voice?.on}<Mic onsaid={(t) => { title = joined(title, t.replace(/\.$/, '')); addBox?.focus(); }} onproblem={say} />{/if}
+          </div>
+          {#if adding || title || due || picking}
+            <!-- Pressing a day must not take the person out of the box, which would close the keyboard. -->
+            <div class="days" role="group" aria-label="Due">
+              {#each days as [name, date]}
+                <button type="button" class="day" aria-pressed={due === date} onmousedown={(e) => e.preventDefault()} onclick={() => { due = due === date ? '' : date; picking = false; }}>{name}</button>
+              {/each}
+              {#if picking}<input type="date" aria-label="Due date" bind:value={due} onblur={() => (picking = !!due)} />
+              {:else}<button type="button" class="day" onmousedown={(e) => e.preventDefault()} onclick={pick}>Pick a date</button>{/if}
+            </div>
+          {/if}
+        </form>
+      {/if}
     </section>
     {#if current}
       {#key current.id}
