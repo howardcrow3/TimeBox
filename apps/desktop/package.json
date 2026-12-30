@@ -7,7 +7,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run src",
-    "e2e": "node e2e/app.mjs && node e2e/sync.mjs",
+    "e2e": "node e2e/app.mjs && node e2e/sync.mjs && node e2e/signin.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -12,6 +12,8 @@ Parameters:
     Type: Number
     Default: 20
     Description: The most requests answered at the same time, which also limits what a flood can cost. 0 turns sync off.
+  GoogleClient: { Type: String, Default: '', Description: The client ID for signing in with Google. Empty hides it. }
+  AppleClient: { Type: String, Default: '', Description: The Services ID for signing in with Apple. Empty hides it. }
   AlertEmail: { Type: String, Description: Hears about it when sync costs more than expected. }
 
 Resources:
@@ -82,6 +84,8 @@ Resources:
           TABLE: !Ref Table
           BUCKET: !Ref Bucket
           SITE: !Sub https://${DomainName}
+          GOOGLE_CLIENT: !Ref GoogleClient
+          APPLE_CLIENT: !Ref AppleClient
           ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}}}'
       Policies:
         - Statement:

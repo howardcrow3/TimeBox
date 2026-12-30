@@ -8,6 +8,7 @@
   import Mic from './lib/Mic.svelte';
   import Medallion from './lib/Medallion.svelte';
   import Task from './lib/Task.svelte';
+  import Wanting from './lib/Wanting.svelte';
   import UpdateBanner from './lib/UpdateBanner.svelte';
   import { GROUPS, VIEWS, type View, boxes, day, dueFrom, dueText, full, group, inView, joined, look, morning, origin, shown, soon, sources, trialText } from './lib/tasks';
 
@@ -240,6 +241,17 @@
   void start();
   // Mail is read in the background; this says when there may be something new.
   void listen('changed', () => reload().catch(() => {}));
+  // A device that waits to be let in should not wait for the next round.
+  $effect(() => {
+    const look = () => void api.syncLook(document.visibilityState === 'visible' && document.hasFocus()).catch(() => {});
+    look();
+    for (const e of ['focus', 'blur']) addEventListener(e, look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      for (const e of ['focus', 'blur']) removeEventListener(e, look);
+      document.removeEventListener('visibilitychange', look);
+    };
+  });
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(t);
@@ -293,7 +305,8 @@
   </div>
 {/snippet}
 
-<div id="shell" class={{ drawer: menu, open: view !== 'connections' && !!current, news: update && update.version !== later }}>
+{#if sync?.wanting[0]}{#key sync.wanting[0].id}<Wanting one={sync.wanting[0]} {reload} />{/key}{/if}
+<div id="shell" inert={!!sync?.wanting.length} class={{ drawer: menu, open: view !== 'connections' && !!current, news: update && update.version !== later }}>
   {#if update && update.version !== later}<UpdateBanner {update} onlater={() => (later = update!.version)} />{/if}
   <aside id="nav" class="panel">
     <div class="brand"><button class="btn ico phone" aria-label="Close the menu" onclick={() => (menu = false)}><Icon name="x" /></button><Mark />TimeBox</div>

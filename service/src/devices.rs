@@ -33,6 +33,9 @@ pub(crate) struct Head {
     pub last: u64,
     pub cleared: u64,
     pub copy: Option<Copy>,
+    /// Until when a signed-in device waits to be let in. Only for private changes.
+    #[serde(default)]
+    pub asked: i64,
 }
 
 pub(crate) fn space(id: &str) -> String {
@@ -104,6 +107,13 @@ impl Service {
             }
             _ => {}
         }
+        match (r.method.as_str(), parts.as_slice()) {
+            ("POST", ["signin"]) => return self.signed_in(r, id, known.as_ref(), now).await,
+            ("POST", ["ask"]) if known.is_none() => return self.ask(r, id, now).await,
+            ("GET", ["ask"]) if known.is_none() => return self.see_own(id, now).await,
+            ("POST", ["ask", "told"]) if known.is_none() => return self.tell(r, id, now).await,
+            _ => {}
+        }
         let Some(me) = known else {
             return no(403, "not_linked", NOT_SYNCING);
         };
@@ -114,7 +124,7 @@ impl Service {
             }
             ("GET", ["links", find]) => return self.see_link(find, now).await,
             ("POST", ["links", find]) => return self.approve_link(r, &me, find, now).await,
-            ("DELETE", ["space"]) => return self.forget(&me.space, id).await,
+            ("DELETE", ["space"]) => return self.forget(&me.space, id, now).await,
             _ if me.recovery => {
                 return no(
                     403,
@@ -173,6 +183,12 @@ impl Service {
                 }
                 .with("content-type", "application/octet-stream".into()))
             }
+            ("GET", ["asks"]) => self.see_asks(&me.space, now).await,
+            ("POST", ["asks", device]) => self.allow(r, &me, device, now).await,
+            ("DELETE", ["asks", device]) => self.refuse(&me.space, device).await,
+            ("POST", ["asks", device, "answer"]) => {
+                self.answer_ask(r, &me.space, device, now).await
+            }
             ("POST", ["devices", "remove"]) => self.remove(r, &me.space).await,
             ("PUT", ["zone"]) => self.set_zone(r, &me.space).await,
             ("DELETE", ["connections", ai]) => self.disconnect(&me.space, ai).await,
@@ -203,7 +219,8 @@ impl Service {
         }
         self.few("space", r, 20, now).await?;
         let space_id = text::encode(&timebox_sync::random::<16>());
-        let mut ops = vec![Op::Put(Row::new(space(&space_id), "meta", &now), When::New)];
+        let mut ops = self.start_signed_in(id, &space_id, new.over, now).await?;
+        ops.push(Op::Put(Row::new(space(&space_id), "meta", &now), When::New));
         ops.extend(join(&space_id, new.device, new.keyring.0, false));
         ops.push(proof(&space_id, &new.recovery, &new.proof));
         ops.extend(join(&space_id, new.recovery, new.recovery_keyring.0, true));
@@ -250,7 +267,20 @@ impl Service {
         let Some(row) = self.db.get(&kind, "-", now).await? else {
             return no(404, "no_code", NO_CODE);
         };
-        let approve: Approve = r.json()?;
+        let link: Link = row.read()?;
+        let ops = vec![Op::Delete(kind, "-".into())];
+        self.add(&r.json()?, me, link.device, ops, now).await
+    }
+
+    /// Puts a device in, along with `ops`.
+    pub(crate) async fn add(
+        &self,
+        approve: &Approve,
+        me: &Member,
+        device: Public,
+        mut ops: Vec<Op>,
+        now: i64,
+    ) -> Result<Response> {
         let (meta, members) = self.members(&me.space).await?;
         if members.devices.len() >= MOST_DEVICES {
             return no(
@@ -259,12 +289,11 @@ impl Service {
                 "You have 20 devices in sync. Remove one first.",
             );
         }
-        let mut ops = vec![Op::Delete(kind, "-".into()), meta.next(&now)];
-        let link: Link = row.read()?;
+        ops.push(meta.next(&now));
         if let Some(p) = &approve.proof {
-            ops.push(proof(&me.space, &link.device, p));
+            ops.push(proof(&me.space, &device, p));
         }
-        ops.extend(join(&me.space, link.device, approve.keyring.0, false));
+        ops.extend(join(&me.space, device, approve.keyring.0.clone(), false));
         self.all(ops).await?;
         Ok(Response::empty(201))
     }
@@ -316,7 +345,7 @@ impl Service {
         }
     }
 
-    async fn all(&self, ops: Vec<Op>) -> Result<()> {
+    pub(crate) async fn all(&self, ops: Vec<Op>) -> Result<()> {
         if self.db.write(ops).await? {
             return Ok(());
         }
@@ -424,11 +453,12 @@ impl Service {
     }
 
     /// Ends sync for everyone. The device that asked goes last, so it can ask again if this stops halfway.
-    async fn forget(&self, id: &str, asked: &str) -> Result<Response> {
+    async fn forget(&self, id: &str, asked: &str, now: i64) -> Result<Response> {
         for s in [Stream::Private, Stream::Shared] {
             self.db.clear(&stream(id, s), "", "~").await?;
         }
         self.db.clear_files(&format!("{id}/")).await?;
+        self.forget_accounts(id, now).await?;
         for row in self.db.list(&space(id), "device#", "device#~").await? {
             let device = &row.key["device#".len()..];
             if device != asked {
@@ -460,6 +490,7 @@ impl Service {
             last: head.last,
             copy: after < head.cleared,
             wait: WAIT,
+            asking: head.asking(now),
         };
         if !out.copy && after < head.last {
             let rows = self

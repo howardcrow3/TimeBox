@@ -1,10 +1,15 @@
 <script module lang="ts">
+  import type { SignedIn, Way } from './api';
   /** Shown once, so it has to survive a look at another screen. */
   let recovery = $state('');
+  /** What the browser came back with, until the person says what to do. */
+  let signed = $state<SignedIn>();
+  let ways = $state<Way[]>([]);
 </script>
 
 <script lang="ts">
   import { api, type Sync } from './api';
+  import Account from './Account.svelte';
   import Icon from './Icon.svelte';
   import Medallion from './Medallion.svelte';
   import { full } from './tasks';
@@ -12,9 +17,11 @@
   let { sync, locked, now, reload }: { sync: Sync; locked: boolean; now: number; reload: () => Promise<unknown> } = $props();
 
   /** What the person is in the middle of. */
-  let at = $state<'' | 'join' | 'recover' | 'add' | 'leave' | 'end' | 'ai'>('');
+  let at = $state<'' | 'join' | 'recover' | 'add' | 'leave' | 'end' | 'ai' | 'codes' | 'lost'>('');
   let code = $state('');
   let busy = $state('');
+  /** The browser is open for the person to sign in. */
+  let away = $state(false);
   let error = $state('');
   let removing = $state('');
   let copied = $state('');
@@ -45,15 +52,44 @@
     copied = text;
     setTimeout(() => (copied = ''), 2000);
   }
+  void api.syncWays().then((w) => (ways = (['apple', 'google'] as const).filter((k) => w[k])), () => {});
+  const NAMES = { apple: 'Apple', google: 'Google' };
+  const signIn = (way: Way) => {
+    away = true;
+    void during('Signing in…', async () => {
+      signed = undefined;
+      const got = await api.syncSignIn(way);
+      if (got.account === 'new') signed = got;
+    }).finally(() => (away = false));
+  };
+  const begin = (over = false) => during('Turning on…', async () => {
+    recovery = await api.syncBegin(over);
+    signed = undefined;
+  });
   const start = () => during('Turning on…', async () => (recovery = await api.syncStart()));
   function send(e: SubmitEvent) {
     e.preventDefault();
     if (!code.trim() || busy) return;
     if (at === 'recover') void during('Getting your tasks…', () => api.syncRecover(code));
-    else if (at === 'add') void during('Adding it…', () => api.syncAdd(code));
+    else if (at === 'add' || at === 'codes') void during('Adding it…', () => api.syncAdd(code));
     else void during('Looking…', async () => (guest = await api.aiAsking(code)), true);
   }
 </script>
+
+{#snippet accounts()}
+  {#if away}
+    <div class="acts"><span role="status">Finish signing in, in your browser…</span><button class="btn" onclick={() => api.syncCancelSignIn()}>Cancel</button></div>
+  {:else}
+    <div class="acts accounts">{#each ways.filter((w) => !sync.accounts.includes(w)) as way (way)}<Account {way} disabled={!!busy} onclick={() => signIn(way)} />{/each}</div>
+  {/if}
+{/snippet}
+{#snippet codes()}
+  <div class="acts">
+    <button class="btn" disabled={!!busy} onclick={start}>{busy || 'Turn on sync'}</button>
+    <button class="btn" disabled={!!busy} onclick={() => during('Getting a code…', api.syncAsk)}>Link to my other device</button>
+    <button class="btn" disabled={!!busy} onclick={() => go('recover')}>Use a recovery code</button>
+  </div>
+{/snippet}
 
 {#snippet ask(label: string, button: string, hint: string)}
   <form class="acts code" onsubmit={send}>
@@ -90,7 +126,10 @@
         {/if}
       </div>
     {/each}
-    {#if at === 'add'}
+    {#if at === 'add' && sync.accounts.length}
+      <p class="fine">Open TimeBox on the other device, go to Connections and sign in with {sync.accounts.map((a) => NAMES[a]).join(' or ')}. This one then asks you to allow it.</p>
+      <div class="acts"><button class="btn" onclick={() => go('codes')}>Type a code instead</button><button class="btn" onclick={() => go('')}>Close</button></div>
+    {:else if at === 'add' || at === 'codes'}
       <p class="fine">On the other device, open Connections and choose “Link to my other device”. Type the code it shows here.</p>
       {@render ask('Code from the other device', 'Add it', 'XXXX-XXXX-XXXX-XXXX')}
     {:else if at === 'leave' || at === 'end'}
@@ -105,6 +144,10 @@
         {#if devices.length > 1}<button class="btn" onclick={() => go('end')}>Turn off everywhere</button>{/if}
       </div>
     {/if}
+    {#if !sync.accounts.length && ways.length && !at}
+      <p class="fine">Sign in here once, and your other devices can join by signing in too, without a code.</p>
+      {@render accounts()}
+    {/if}
     {#if sync.leftOut}<p class="fine">A very long note could not be synced. It is still on the device where you wrote it.</p>{/if}
   {:else if sync.code}
     <p class="fine">On a device that already syncs, open Connections, choose “Add a device” and type this code. It works for 10 minutes. Don't show it to anyone else.</p>
@@ -113,13 +156,35 @@
   {:else if at === 'recover'}
     <p class="fine">Type the recovery code you saved when you turned sync on.</p>
     {@render ask('Recovery code', 'Get my tasks', 'XXXX-XXXX-…')}
+  {:else if at === 'lost'}
+    <p class="fine">Without your other devices, the recovery code you saved gets your tasks back. If you don't have it either, you can start again with the tasks on this device.</p>
+    <div class="acts">
+      <button class="btn" disabled={!!busy} onclick={() => go('recover')}>Use a recovery code</button>
+      <button class="btn" disabled={!!busy} onclick={() => begin(true)}>{busy || 'Start again from here'}</button>
+      <button class="btn" onclick={() => go('')}>Back</button>
+    </div>
+  {:else if sync.arriving}
+    {#if !sync.arriving.number}
+      <p class="fine"><b>You are signed in.</b> Now open TimeBox on a device that already syncs. It asks whether to let this one in.</p>
+      <div class="acts"><span role="status">Waiting for your other device…</span></div>
+    {:else}
+      <p class="fine">{sync.arriving.same ? 'Now press Allow on your other device.' : 'Does your other device show this same number?'}</p>
+      <p class="secret">{sync.arriving.number}</p>
+      {#if sync.arriving.same}<div class="acts"><span role="status">Waiting for your other device…</span></div>
+      {:else}<div class="acts"><button class="btn pri" onclick={() => during('', api.syncSame)}>Yes, it's the same</button><button class="btn" onclick={() => during('', async () => { await api.syncStopAsking(); throw "The numbers have to be the same. Press Don't allow on your other device, then sign in here again."; })}>No</button></div>{/if}
+    {/if}
+    {#if !sync.arriving.number || sync.arriving.same}
+      <div class="acts"><button class="btn" onclick={() => during('', api.syncStopAsking)}>Cancel</button>{#if !sync.arriving.number}<button class="btn" onclick={() => go('lost')}>I don't have my other devices</button>{/if}</div>
+    {/if}
+  {:else if signed}
+    <p class="fine"><b>Nothing syncs under {signed.email ?? 'that account'} yet.</b> Start here if this is your first device. If you signed in differently on another device, use that account.</p>
+    <div class="acts"><button class="btn pri" disabled={!!busy} onclick={() => begin()}>{busy || 'Start syncing from here'}</button><button class="btn" onclick={() => (signed = undefined)}>Use another account</button></div>
   {:else}
     <p class="fine">Your tasks are locked on this device before they are sent, so only your devices can read them. What your emails say is never sent.</p>
-    <div class="acts">
-      <button class="btn" disabled={!!busy} onclick={start}>{busy || 'Turn on sync'}</button>
-      <button class="btn" disabled={!!busy} onclick={() => during('Getting a code…', api.syncAsk)}>Link to my other device</button>
-      <button class="btn" disabled={!!busy} onclick={() => go('recover')}>Use a recovery code</button>
-    </div>
+    {#if ways.length}
+      {@render accounts()}
+      {#if at === 'codes'}{@render codes()}{:else if !away}<button class="more" onclick={() => go('codes')}>Use a code instead</button>{/if}
+    {:else}{@render codes()}{/if}
   {/if}
   {#if (at !== 'ai' && error) || sync.problem}<p class="fine late" role="alert">{(at !== 'ai' && error) || sync.problem}</p>{/if}
 

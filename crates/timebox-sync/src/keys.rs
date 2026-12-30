@@ -79,18 +79,20 @@ impl Lockbox {
         PublicKey::from(&StaticSecret::from(self.0)).to_bytes()
     }
 
-    pub fn open(&self, about: &str, locked: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-        let (theirs, sealed) = locked.split_first_chunk::<32>().ok_or(Error::Locked)?;
+    /// What only the owners of these two lockboxes can work out.
+    fn with(&self, theirs: &[u8; 32], salt: &[u8], about: &str) -> Result<Zeroizing<[u8; 32]>> {
         let shared = StaticSecret::from(self.0).diffie_hellman(&PublicKey::from(*theirs));
         if !shared.was_contributory() {
             return Err(Error::Locked);
         }
+        Ok(derive(shared.as_bytes(), salt, about))
+    }
+
+    pub fn open(&self, about: &str, locked: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        let (theirs, sealed) = locked.split_first_chunk::<32>().ok_or(Error::Locked)?;
         let salt = [theirs.as_slice(), &self.public()].concat();
-        open(
-            &derive(shared.as_bytes(), &salt, "timebox lock to"),
-            about.as_bytes(),
-            sealed,
-        )
+        let key = self.with(theirs, &salt, "timebox lock to")?;
+        open(&key, about.as_bytes(), sealed)
     }
 }
 
@@ -102,12 +104,8 @@ impl Default for Lockbox {
 
 pub fn lock_to(public: &[u8; 32], about: &str, plain: &[u8]) -> Result<Vec<u8>> {
     let mine = Lockbox::new();
-    let shared = StaticSecret::from(mine.0).diffie_hellman(&PublicKey::from(*public));
-    if !shared.was_contributory() {
-        return Err(Error::Locked);
-    }
     let salt = [mine.public().as_slice(), public].concat();
-    let key = derive(shared.as_bytes(), &salt, "timebox lock to");
+    let key = mine.with(public, &salt, "timebox lock to")?;
     Ok([
         mine.public().as_slice(),
         &lock(&key, about.as_bytes(), plain),
@@ -183,6 +181,71 @@ impl Default for LinkCode {
 
 fn about(device: &Public) -> Vec<u8> {
     [device.sign, device.lockbox].concat()
+}
+
+/// What a signed-in device needs to be let in with a press instead of a typed code. It first sends
+/// [`Asker::promise`], then gets an [`Answer`], and only then tells its nonce. By then nobody, the
+/// service included, can choose the number that both devices show.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Asker([u8; 32]);
+
+/// From the devices that are in. They all give the same one, because it is made from the keyring.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    #[serde(with = "text::key", rename = "box")]
+    pub lockbox: [u8; 32],
+    #[serde(with = "text::key")]
+    pub nonce: [u8; 32],
+}
+
+impl Asker {
+    pub fn new() -> Self {
+        Self(random())
+    }
+
+    pub fn nonce(&self) -> [u8; 32] {
+        self.0
+    }
+
+    pub fn promise(&self, device: &Public) -> [u8; 32] {
+        promise(device, &self.0)
+    }
+
+    /// For [`Keyring::vouched`]. Good only if the person saw the same number on both devices.
+    pub fn secret(&self, device: &Device, answer: &Answer) -> Result<Zeroizing<[u8; 32]>> {
+        let all = agreed(&device.public(), &self.0, answer);
+        device.lockbox.with(&answer.lockbox, &all, ASK_KEYRING)
+    }
+}
+
+impl Default for Asker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+const ASK_KEYRING: &str = "timebox ask keyring";
+
+pub fn promise(device: &Public, nonce: &[u8; 32]) -> [u8; 32] {
+    Sha256::digest([b"timebox promise".as_slice(), nonce, &about(device)].concat()).into()
+}
+
+fn agreed(device: &Public, nonce: &[u8; 32], answer: &Answer) -> [u8; 32] {
+    let all = [
+        b"timebox agreed".as_slice(),
+        &about(device),
+        nonce,
+        &answer.lockbox,
+        &answer.nonce,
+    ];
+    Sha256::digest(all.concat()).into()
+}
+
+/// Six digits that are the same on both devices when nobody is in between.
+pub fn number(device: &Public, nonce: &[u8; 32], answer: &Answer) -> String {
+    let all = derive(&agreed(device, nonce, answer), b"timebox ask", "number");
+    let n = all[..8].iter().fold(0u64, |n, b| n << 8 | u64::from(*b)) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
 }
 
 /// A device's own keys. `to_text` is for the system keychain only.
@@ -398,6 +461,32 @@ impl Keyring {
     /// The same on every device for as long as sync is on, whoever leaves.
     pub fn mail_key(&self) -> Zeroizing<[u8; 32]> {
         derive(&self.private.0[0], b"timebox mail", "mail key")
+    }
+
+    fn asked(&self) -> Lockbox {
+        Lockbox(*derive(&self.private.0[0], b"timebox ask", "lockbox"))
+    }
+
+    /// Whoever collects many of these can look for one that gives a chosen number, so don't answer
+    /// without end.
+    pub fn answer(&self, device: &Public, promise: &[u8; 32]) -> Answer {
+        let salt = [promise.as_slice(), &about(device)].concat();
+        Answer {
+            lockbox: self.asked().public(),
+            nonce: *derive(&self.private.0[0], &salt, "timebox ask answer"),
+        }
+    }
+
+    /// The other half of [`Asker::secret`], for [`Keyring::vouch`].
+    pub fn asker(&self, device: &Public, nonce: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
+        let answer = self.answer(device, &promise(device, nonce));
+        let all = agreed(device, nonce, &answer);
+        self.asked().with(&device.lockbox, &all, ASK_KEYRING)
+    }
+
+    pub fn open_name(&self, locked: &[u8]) -> Result<String> {
+        let name = self.asked().open("name", locked)?;
+        String::from_utf8(name.to_vec()).map_err(|_| Error::Malformed)
     }
 
     /// Whether this is `old` with nothing taken away. The service can't make one that is, so a device

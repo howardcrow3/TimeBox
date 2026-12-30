@@ -2,6 +2,10 @@
 
 The Release workflow puts the section of the version it releases on the release's page.
 
+## 0.1.5
+
+- Sync without typing a code: sign in with Google or Apple on each device. A device that already syncs shows who wants to join, with a number that both devices show, and an Allow button. Codes still work.
+
 ## 0.1.4
 
 - On a phone, the menu and its button are on the left, and the menu closes in the same place.

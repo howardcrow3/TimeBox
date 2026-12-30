@@ -234,7 +234,7 @@ async fn closing_the_browser_does_not_trap_the_app_in_waiting() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(e.contains("timed out") && e.contains("try again"), "{e}");
+    assert!(e.contains("timed out") && e.contains("Try again"), "{e}");
 
     // The person presses Cancel: it ends at once, long before the timeout.
     let cancel = Arc::new(Notify::new());

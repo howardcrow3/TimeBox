@@ -4,6 +4,8 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      commit: { type: string, default: "", description: "An earlier commit to release instead of the newest" }
 
 permissions:
   contents: read
@@ -20,6 +22,7 @@ jobs:
     outputs: { version: "${{ steps.v.outputs.version }}" }
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.commit || github.sha }}", fetch-depth: 0 }
       - id: v
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -30,6 +33,7 @@ jobs:
           stop() { echo "::error::$1"; exit 1; }
           v=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           [ "$GITHUB_REF_NAME" = "$MAIN" ] || stop "Run this on $MAIN"
+          git merge-base --is-ancestor HEAD "$GITHUB_SHA" || stop "That commit is not part of $MAIN"
           [ -n "$KEY" ] || stop "The secret TAURI_SIGNING_PRIVATE_KEY is missing. Without it installed copies would refuse the update."
           git ls-remote --exit-code origin "refs/tags/v$v" && stop "$v is already released. Raise the version in Cargo.toml."
           grep -q "^## $v$" CHANGELOG.md || stop "CHANGELOG.md has no section for $v"
@@ -40,7 +44,7 @@ jobs:
   build:
     needs: check
     uses: ./.github/workflows/build.yml
-    with: { release: true }
+    with: { release: true, commit: "${{ inputs.commit || github.sha }}" }
     secrets: inherit
 
   publish:
@@ -54,6 +58,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.commit || github.sha }}" }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
@@ -64,7 +69,7 @@ jobs:
           node scripts/stable-json.mjs "$V" files "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V" > stable.json
           jq -e '.platforms | has("windows-x86_64") and has("darwin-aarch64")' stable.json
           awk -v v="$V" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
-          gh release create "v$V" files/* stable.json --draft --target "$GITHUB_SHA" --title "TimeBox $V" --notes-file notes.md
+          gh release create "v$V" files/* stable.json --draft --target "$(git rev-parse HEAD)" --title "TimeBox $V" --notes-file notes.md
       # The same place Turtlebox's other apps update from. Copies that can't reach it update from GitHub.
       - uses: aws-actions/configure-aws-credentials@v4
         with: { role-to-assume: "${{ env.AWS_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }

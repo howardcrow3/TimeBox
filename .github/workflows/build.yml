@@ -9,6 +9,7 @@ on:
   workflow_call:
     inputs:
       release: { type: boolean, default: false }
+      commit: { type: string, default: "" }
 
 permissions:
   contents: read
@@ -26,6 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.commit || github.sha }}" }
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@v2
@@ -51,6 +53,7 @@ jobs:
     env: { MAC_CERTIFICATE: "${{ secrets.APPLE_CERTIFICATE && 'yes' }}" }
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.commit || github.sha }}" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -187,6 +190,7 @@ jobs:
       - run: npm ci
       - run: src-tauri/ios/prepare.sh
       - run: npm run tauri ios build -- --debug --target aarch64-sim
+      - run: cargo build -p timebox-service
       - name: Open it on a simulated iPhone and take a picture
         run: |
           app=$(find src-tauri/gen/apple/build ~/Library/Developer/Xcode/DerivedData -name 'TimeBox.app' -type d | head -1)
@@ -208,6 +212,7 @@ jobs:
           (appium --log-level warn > appium.log 2>&1 &)
           curl -sS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:4723/status
           node e2e/iphone.mjs || { tail -50 appium.log; exit 1; }
+          node e2e/iphone-signin.mjs || { tail -50 appium.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: iphone-screenshot, path: "apps/desktop/iphone*.png", retention-days: 14 }

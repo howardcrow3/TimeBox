@@ -166,10 +166,10 @@ fn page(status: u16, title: &str, body: &str, script: bool) -> Response {
     .with("referrer-policy", "no-referrer".into())
 }
 
-fn sorry(message: &str) -> Response {
+pub(crate) fn sorry(message: &str) -> Response {
     page(
         400,
-        "TimeBox could not be connected",
+        "That did not work",
         &format!("<p>{}</p>", escape(message)),
         false,
     )

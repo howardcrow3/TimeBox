@@ -4,12 +4,14 @@ mod db;
 mod devices;
 mod mcp;
 mod oauth;
+mod signin;
 
 use std::collections::HashMap;
 
 pub use db::Db;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+pub use signin::SignInWith;
 use timebox_sync::{text, wire::Problem};
 
 #[derive(Debug, thiserror::Error)]
@@ -95,6 +97,7 @@ pub struct Service {
     pub site: String,
     /// CloudFront sends it with every request. Empty when running here.
     pub secret: String,
+    pub with: SignInWith,
 }
 
 impl Service {
@@ -144,6 +147,9 @@ impl Service {
         }
         if r.path.starts_with("/v1/") {
             return self.device(r, now).await;
+        }
+        if r.path == "/signin" || r.path.starts_with("/signin/") {
+            return self.sign_in(r, now).await;
         }
         self.oauth(r, now).await
     }

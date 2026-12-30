@@ -53,7 +53,7 @@ pub struct Pkce {
     pub challenge: String,
 }
 
-fn random_token(bytes: usize) -> Result<String> {
+pub fn random_token(bytes: usize) -> Result<String> {
     let mut b = vec![0u8; bytes];
     getrandom::fill(&mut b).map_err(err)?;
     Ok(URL_SAFE_NO_PAD.encode(b))
@@ -278,35 +278,59 @@ impl OAuthClient {
         F: FnOnce(Tokens) -> Fut,
         Fut: std::future::Future<Output = std::result::Result<T, String>>,
     {
-        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(err)?;
-        let port = listener.local_addr().map_err(err)?.port();
-        let redirect = format!("http://127.0.0.1:{port}");
-        let p = pkce()?;
-        let state = random_token(16)?;
-        open_browser(&self.authorization_url(&redirect, &p.challenge, &state, scopes));
-        let (code, mut sock) = tokio::select! {
-            r = tokio::time::timeout(wait, wait_for_code(&listener, &state)) => r
-                .map_err(|_| err("timed out waiting for you to finish signing in. Choose Sign in with Google to try again"))??,
-            () = cancel.notified() => return Err(err("sign-in cancelled")),
-        };
-        drop(listener);
-        let outcome = match self.exchange(&code, &p.verifier, &redirect).await {
-            Ok(tokens) => finish(tokens).await.map_err(Error::Save),
-            Err(e) => Err(e),
-        };
-        if let Some(sock) = sock.as_mut() {
-            let page = if outcome.is_ok() {
-                DONE_PAGE
-            } else {
-                ERROR_PAGE
-            };
-            let _ = sock.write_all(http_ok(page).as_bytes()).await;
-            let _ = sock.shutdown().await;
-        }
-        outcome
+        round_trip(
+            |back, p, state| {
+                open_browser(&self.authorization_url(back, &p.challenge, state, scopes))
+            },
+            cancel,
+            wait,
+            DONE_PAGE,
+            |code, verifier, back| async move {
+                let tokens = self.exchange(&code, &verifier, &back).await?;
+                finish(tokens).await.map_err(Error::Save)
+            },
+        )
+        .await
     }
 }
 
+/// One visit to a sign-in page in the browser that ends back at this computer. `open` gets the address
+/// to come back to, the PKCE pair and the state. `finish` gets the code, the PKCE verifier and that
+/// address, and the browser shows `done` only once it has succeeded.
+pub async fn round_trip<T, F, Fut>(
+    open: impl FnOnce(&str, &Pkce, &str),
+    cancel: &tokio::sync::Notify,
+    wait: std::time::Duration,
+    done: &str,
+    finish: F,
+) -> Result<T>
+where
+    F: FnOnce(String, String, String) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(err)?;
+    let port = listener.local_addr().map_err(err)?.port();
+    let redirect = format!("http://127.0.0.1:{port}");
+    let p = pkce()?;
+    let state = random_token(16)?;
+    open(&redirect, &p, &state);
+    let (code, mut sock) = tokio::select! {
+        r = tokio::time::timeout(wait, wait_for_code(&listener, &state)) => r
+            .map_err(|_| err("timed out waiting for you to finish signing in. Try again"))??,
+        () = cancel.notified() => return Err(err("sign-in cancelled")),
+    };
+    drop(listener);
+    let outcome = finish(code, p.verifier, redirect).await;
+    if let Some(sock) = sock.as_mut() {
+        let page = if outcome.is_ok() { done } else { ERROR_PAGE };
+        let _ = sock.write_all(http_ok(page).as_bytes()).await;
+        let _ = sock.shutdown().await;
+    }
+    outcome
+}
+
+/// For [`round_trip`] when it only says who someone is.
+pub const SIGNED_IN_PAGE: &str = include_str!("pages/signed_in.html");
 const DONE_PAGE: &str = include_str!("pages/oauth_done.html");
 const DENIED_PAGE: &str = include_str!("pages/oauth_denied.html");
 const ERROR_PAGE: &str = include_str!("pages/oauth_error.html");

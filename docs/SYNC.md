@@ -33,7 +33,37 @@ Signed with the device key over `method \n path?query \n time \n sha256(body)`, 
 | `PUT /v1/zone` | The person's time zone, so an AI's "Friday at three" is theirs |
 | `POST /v1/devices/remove` `{device, keyrings}` | Removes a device and stores the new keyring for everyone left, AI connections too |
 
-## Linking a device
+## Signing in with Apple or Google
+
+An account only says which devices belong together. It opens nothing: a device that signs in still has to be let in by one that is in, because only those have the keys.
+
+1. The app opens `/signin/{google|apple}?back&challenge&state` in the browser. `back` may only be a port on this computer, or the app's own scheme on a phone. The service sends the person on to Google or Apple, which post a signed token back to `/signin/{way}/back`. The service checks its signature, issuer, audience, time and nonce, and sends the browser to `back` with a code. No secret of ours is involved, and nothing of Google's or Apple's is kept.
+2. The app posts the code and what `challenge` was made from to `/v1/signin`. A code that leaks is of no use without that. The answer is `new` (nothing syncs under the account), `syncing` (ask to be let in) or `here` (this device was in already, and the account now leads to it).
+3. `new`: `POST /v1/space` as always, and the account leads there from then on. With `over: true` also when it led to other devices, which go on without it.
+4. `syncing`: the device asks, as below.
+
+| Request | What it does |
+|---|---|
+| `GET /signin` | Which accounts work here |
+| `POST /v1/signin` `{code, verifier}` | Ends a sign-in |
+| `POST /v1/ask` `{device, promise}`, `GET /v1/ask` | Asks the account's devices, and sees their answer. Works for 10 minutes |
+| `POST /v1/ask/told` `{nonce, name}` | The last thing the asking device says |
+| `GET /v1/asks` | For devices that are in: who asks, and which kinds of account lead here |
+| `POST /v1/asks/{device}/answer`, `POST /v1/asks/{device}`, `DELETE /v1/asks/{device}` | Answers, lets in, refuses |
+
+The service could try to pass off a device of its own as the new one, or keys of its own as the person's. The number that both devices show is what stops it:
+
+- The new device first sends only a promise: a hash of a random nonce and its keys.
+- A device that is in answers with a public key and a nonce, both made from the keyring. So every device of the person gives the same answer.
+- Only then does the new device tell its nonce, and its name locked to the answer. The other side checks the promise.
+- Both show six digits made from both sides' keys and nonces. By the time anyone could work out the number, all of it is fixed. The person says on both devices that the number is the same.
+- The keyring then goes to the new device with a proof made from a secret that only the owners of the two compared keys can work out.
+
+Someone in between has one chance in a million for each try. A device gives at most 20 answers a day, so that the service can't collect many and pick one.
+
+The service keeps, for each account, a hash of Google's or Apple's number for the person and the space it leads to. The email address goes to the app, to show it, and until the app has fetched it, it is locked with the code, which the service does not keep. Ending sync everywhere deletes the account too.
+
+## Linking a device with a code
 
 The code that the new device shows is 80 random bits, and the service never gets it. The device posts to `/v1/links` its public keys, a name for the code (a hash of it) and a seal over the keys made with the code. The approving device gets the code from the person, finds the request by its name and checks the seal, so the service can't swap in a device of its own. It then posts the keyring locked to the new device, with a proof made from the code and the first two keys. The new device checks that proof, so the service can't pass off a keyring of its own either. A code lasts 10 minutes and works once.
 

@@ -80,6 +80,10 @@ pub fn stay(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+pub fn say(app: &AppHandle, title: &str, body: &str) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
 /// Says what became due since the last look.
 fn look(app: &AppHandle) -> Answer<()> {
     let tasks = app.state::<Tasks>();
@@ -112,15 +116,16 @@ fn look(app: &AppHandle) -> Answer<()> {
             })
             .collect()
     };
-    let say = |title: &str, body: &str| {
-        let _ = app.notification().builder().title(title).body(body).show();
-    };
     if due.len() > MOST {
         let names: Vec<_> = due.iter().map(|d| d.0.as_str()).collect();
-        say(&format!("{} tasks need you", due.len()), &names.join(", "));
+        say(
+            app,
+            &format!("{} tasks need you", due.len()),
+            &names.join(", "),
+        );
     } else {
         for (title, why) in &due {
-            say(title, why);
+            say(app, title, why);
         }
     }
     Ok(())

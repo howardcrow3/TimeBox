@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use timebox_core::{Change, NewItem, Scope, State, Store};
-use timebox_service::{Db, Request, Response, Service};
+use timebox_service::{Db, Request, Response, Service, SignInWith};
 use timebox_sync::wire::{Append, Approve, Asking, Changes, Connection, Locked, NewSpace};
 use timebox_sync::{text, Device, Keyring, Stream};
 
@@ -40,6 +40,7 @@ impl World {
             db: Db::memory(),
             site: "https://sync.test".into(),
             secret: String::new(),
+            with: SignInWith::default(),
         };
         let w = Self {
             service,
@@ -53,6 +54,7 @@ impl World {
             proof: Locked(vec![1]),
             device,
             recovery: back,
+            over: false,
         };
         assert_eq!(
             w.mine("POST", "/v1/space", &json!(new), T).await.status,

@@ -8,9 +8,11 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use timebox_core::{Change, Member, Scope, Store, StoreError};
-pub use timebox_sync::wire::Asking;
-use timebox_sync::wire::{Connection, Members};
-use timebox_sync::{text, Client, Keyring, Public, Stream};
+pub use timebox_sync::wire::{Account, Asking, SignedIn, Ways};
+use timebox_sync::wire::{Ask, Connection, Members};
+use timebox_sync::{
+    number as shown, promise, text, Answer, Asker, Client, Keyring, Public, Recovery, Stream,
+};
 pub use timebox_sync::{Device, Error as Problem};
 
 const SETTINGS: &str = "sync:";
@@ -22,6 +24,11 @@ const BATCH: usize = 250_000;
 const COPY_AFTER: u64 = 300;
 /// One from further ahead comes from a wrong clock, and would win over everything after it.
 const AHEAD: i64 = 86_400_000;
+
+/// The day and how many times this device answered on it.
+const ANSWERS: &str = "sync:answers";
+/// The service could look for a chosen number among many answers, so it does not get many.
+const MOST_ANSWERS: u32 = 20;
 
 const DEVICE: &str = "device";
 const RECOVERY: &str = "recovery";
@@ -42,6 +49,8 @@ pub enum Error {
     Keys,
     #[error("Your devices changed a moment ago. Try again.")]
     Changed,
+    #[error("That device is not asking any more. Sign in on it again.")]
+    Gone,
 }
 
 impl From<serde_json::Error> for Error {
@@ -61,6 +70,32 @@ pub struct Round {
     pub wait: u32,
     /// Texts too long to sync. They stay on this device only.
     pub left_out: usize,
+    /// A device wants to be let in: see [`Devices::wanting`].
+    pub asking: bool,
+}
+
+/// A signed-in device on its way in. Lost when the app closes, and then the person signs in again.
+pub struct Joining {
+    asker: Asker,
+    answer: Option<Answer>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Join {
+    /// None of the other devices has noticed yet.
+    Waiting,
+    /// What both devices show.
+    Number(String),
+    /// Someone pressed No, or it took too long.
+    Over,
+}
+
+/// A device that wants to be let in here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanting {
+    pub id: String,
+    pub name: String,
+    pub number: String,
 }
 
 pub struct Devices<'a> {
@@ -115,6 +150,23 @@ fn batches(changes: &[Change]) -> Result<(Vec<Vec<u8>>, usize)> {
     }
     out.iter_mut().for_each(|b| b.push(b']'));
     Ok((out, left_out))
+}
+
+/// What to show about an ask, when its device keeps the promise it made before it had the answer.
+fn wants(keyring: &Keyring, ask: &Ask) -> Option<Wanting> {
+    let told = ask.told.as_ref()?;
+    if promise(&ask.device, &told.nonce) != ask.promise {
+        return None;
+    }
+    let name = keyring.open_name(&told.name.0).ok()?;
+    let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    // Its own answer, not what the service says was answered.
+    let answer = keyring.answer(&ask.device, &ask.promise);
+    Some(Wanting {
+        id: ask.device.id(),
+        name,
+        number: shown(&ask.device, &told.nonce, &answer),
+    })
 }
 
 /// Whether this database is kept in sync.
@@ -184,7 +236,7 @@ impl<'a> Devices<'a> {
 
     /// Turns sync on, for the first device. Gives back the recovery code, which can't be shown again.
     pub async fn start(&self) -> Result<String> {
-        let (keyring, recovery) = match self.client.start().await {
+        let on = match self.client.start().await {
             // It was on and this device never heard so. Nothing was synced yet.
             Err(e) if refused(&e, 409) => {
                 self.client.forget().await?;
@@ -192,12 +244,150 @@ impl<'a> Devices<'a> {
             }
             r => r?,
         };
+        self.started(on)
+    }
+
+    /// Like [`Devices::start`], for a device that signed in. `over`: also if other devices already sync
+    /// under that account.
+    pub async fn start_signed_in(&self, over: bool) -> Result<String> {
+        self.started(self.client.begin(over).await?)
+    }
+
+    fn started(&self, (keyring, recovery): (Keyring, Recovery)) -> Result<String> {
         self.join(&keyring)?;
         let (me, back) = (self.me(), recovery.device().public());
         let store = self.store();
         store.add_member(&me.id(), DEVICE, &self.name, &serde_json::to_string(&me)?)?;
         store.add_member(&back.id(), RECOVERY, "", &serde_json::to_string(&back)?)?;
         Ok(recovery.code().to_string())
+    }
+
+    pub async fn ways(&self) -> Result<Ways> {
+        Ok(self.client.ways().await?)
+    }
+
+    pub fn sign_in_at(&self, way: &str, back: &str, challenge: &str, state: &str) -> String {
+        self.client.sign_in_at(way, back, challenge, state)
+    }
+
+    /// With what the browser came back with. A device that is not in needs keys that were never used.
+    pub async fn sign_in(&self, code: &str, verifier: &str) -> Result<SignedIn> {
+        Ok(self.client.sign_in(code.into(), verifier.into()).await?)
+    }
+
+    /// Asks the other devices of the account, after [`Account::Syncing`].
+    pub async fn want_in(&self) -> Result<Joining> {
+        let asker = Asker::new();
+        self.client.ask(&asker).await?;
+        Ok(Joining {
+            asker,
+            answer: None,
+        })
+    }
+
+    /// Ask this now and then, until the person has seen the number.
+    pub async fn joining(&self, j: &mut Joining) -> Result<Join> {
+        let answer = match self.client.answered().await {
+            Err(e) if refused(&e, 404) => {
+                // Letting in ends the ask too, and the person can do that before looking here.
+                let Some(answer) = &j.answer else {
+                    return Ok(Join::Over);
+                };
+                match self.client.allowed(&j.asker, answer).await {
+                    Err(e) if refused(&e, 403) => return Ok(Join::Over),
+                    _ => None,
+                }
+            }
+            r => r?,
+        };
+        if j.answer.is_none() {
+            let Some(answer) = answer else {
+                return Ok(Join::Waiting);
+            };
+            // Only the first one counts, so it is kept before the nonce is out.
+            let answer = j.answer.insert(answer);
+            self.client.tell(&j.asker, answer, &self.name).await?;
+        }
+        Ok(match &j.answer {
+            Some(a) => Join::Number(shown(&self.me(), &j.asker.nonce(), a)),
+            None => Join::Waiting,
+        })
+    }
+
+    /// After the person said that both devices show the same number. `None` until the other one has let
+    /// this one in, and then whether it did.
+    pub async fn join_in(&self, j: &Joining) -> Result<Option<bool>> {
+        let answer = j.answer.as_ref().ok_or(Error::Changed)?;
+        // First whether the ask is still open, because letting in ends it too.
+        let open = match self.client.answered().await {
+            Err(e) if refused(&e, 404) || refused(&e, 403) => false,
+            r => r.map(|_| true)?,
+        };
+        match self.client.allowed(&j.asker, answer).await {
+            Err(e) if refused(&e, 403) => Ok((!open).then_some(false)),
+            Err(timebox_sync::Error::Locked) => Err(Error::Keys),
+            r => {
+                self.join(&r?)?;
+                Ok(Some(true))
+            }
+        }
+    }
+
+    fn may_answer(&self) -> Result<bool> {
+        let store = self.store();
+        let today = now() / 86_400_000;
+        let kept = store.setting(ANSWERS)?.unwrap_or_default();
+        let (day, n) = kept.split_once(' ').unwrap_or_default();
+        let n: u32 = if day == today.to_string() {
+            n.parse().unwrap_or_default()
+        } else {
+            0
+        };
+        if n >= MOST_ANSWERS {
+            return Ok(false);
+        }
+        store.set_setting(ANSWERS, &format!("{today} {}", n + 1))?;
+        Ok(true)
+    }
+
+    /// The kinds of account that lead here, and who wants to be let in. The person has to see the same
+    /// number there.
+    pub async fn wanting(&self) -> Result<(Vec<String>, Vec<Wanting>)> {
+        let keyring = self.keyring()?;
+        let got = self.client.asks().await?;
+        let mut out = vec![];
+        for ask in &got.asks {
+            if let Some(w) = wants(&keyring, ask) {
+                out.push(w);
+            } else if ask.answer.is_none() && self.may_answer()? {
+                let answer = keyring.answer(&ask.device, &ask.promise);
+                match self.client.answer(ask, &answer).await {
+                    // Another device was first, or it left.
+                    Err(e) if refused(&e, 409) || refused(&e, 404) => {}
+                    r => r?,
+                }
+            }
+        }
+        Ok((got.accounts, out))
+    }
+
+    /// Lets in the device the person was shown, number and all.
+    pub async fn allow(&self, shown: &Wanting) -> Result<()> {
+        let keyring = self.keyring()?;
+        let asks = self.client.asks().await?.asks;
+        let ask = asks
+            .iter()
+            .find(|a| wants(&keyring, a).as_ref() == Some(shown))
+            .ok_or(Error::Gone)?;
+        self.client.allow(ask, &keyring).await?;
+        let keys = serde_json::to_string(&ask.device)?;
+        self.store()
+            .add_member(&shown.id, DEVICE, &shown.name, &keys)?;
+        self.round().await.map(drop)
+    }
+
+    pub async fn refuse(&self, id: &str) -> Result<()> {
+        Ok(self.client.refuse(id).await?)
     }
 
     /// Asks to be let in, with keys that were never used before. The person types this code on a device
@@ -248,6 +438,7 @@ impl<'a> Devices<'a> {
             round.changed |= one.changed;
             round.left_out += one.left_out;
             round.wait = one.wait;
+            round.asking |= one.asking;
         }
         self.zone().await?;
         Ok(round)
@@ -278,6 +469,7 @@ impl<'a> Devices<'a> {
         loop {
             let news = self.client.fetch(keyring, stream, last).await?;
             round.wait = news.wait;
+            round.asking |= news.asking;
             let mut parts = vec![];
             for plain in news.copy.iter().chain(&news.changes) {
                 let mut changes: Vec<Change> = serde_json::from_slice(plain)?;

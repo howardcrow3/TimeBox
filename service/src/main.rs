@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lambda_http::{run, service_fn, Body, Error};
-use timebox_service::{Db, Request, Response, Service};
+use timebox_service::{Db, Request, Response, Service, SignInWith};
 
 fn set(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -52,6 +52,12 @@ async fn main() -> Result<(), Error> {
         db,
         site: set("SITE").unwrap_or_else(|| "http://localhost:8787".into()),
         secret: secret.unwrap_or_default(),
+        with: SignInWith::new(
+            set("GOOGLE_CLIENT"),
+            set("APPLE_CLIENT"),
+            // For tests. On AWS only the real ones will do.
+            set("SIGN_IN_STAND_IN").filter(|_| !on_aws),
+        ),
     });
     if on_aws {
         return run(service_fn(|r: lambda_http::Request| {

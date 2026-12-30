@@ -1,44 +1,9 @@
 // Adds tasks on a simulated iPhone with its keyboard on screen, through Appium.
 // Run: UDID=<simulator> node e2e/iphone.mjs   (Appium running on port 4723, TimeBox installed)
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
+import { call, phone } from './phone.mjs';
 
-async function call(method, url, body) {
-  const r = await fetch(`http://127.0.0.1:4723${url}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-  const { value } = await r.json();
-  if (value?.error) throw new Error(`${value.error}: ${value.message}`);
-  return value;
-}
-const { sessionId } = await call('POST', '/session', {
-  capabilities: {
-    alwaysMatch: {
-      platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:udid': process.env.UDID, 'appium:bundleId': 'studio.turtlebox.timebox',
-      'appium:forceSimulatorSoftwareKeyboardPresence': true, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 600000, 'appium:newCommandTimeout': 300,
-    },
-  },
-});
-const at = `/session/${sessionId}`;
-/** Waits for something on the screen and says where it is. */
-async function find(value) {
-  let last;
-  for (let n = 0; n < 20; n++) {
-    try {
-      const id = Object.values(await call('POST', `${at}/element`, { using: '-ios predicate string', value }))[0];
-      return { id, ...(await call('GET', `${at}/element/${id}/rect`)) };
-    } catch (e) {
-      last = e;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-  }
-  throw new Error(`Nothing matches ${value}: ${last.message}\n${await call('GET', `${at}/source`)}`);
-}
-async function shot(name) {
-  fs.writeFileSync(`iphone-${name}.png`, Buffer.from(await call('GET', `${at}/screenshot`), 'base64'));
-  // Small, and in the log too, for whoever can read only that.
-  execFileSync('sips', ['-Z', '700', '-s', 'format', 'jpeg', '-s', 'formatOptions', '45', `iphone-${name}.png`, '--out', 'small.jpg'], { stdio: 'ignore' });
-  console.log(`picture ${name} ${fs.readFileSync('small.jpg').toString('base64')}`);
-}
+const { at, find, shot } = await phone();
 const field = () => find('type == "XCUIElementTypeTextField" AND label BEGINSWITH "Add a task"');
 const keyboard = () => find('type == "XCUIElementTypeKeyboard"');
 const task = (name) => find(`label BEGINSWITH "${name}" AND type != "XCUIElementTypeTextField" AND visible == 1`);

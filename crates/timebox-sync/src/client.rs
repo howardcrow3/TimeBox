@@ -5,10 +5,13 @@ use serde::Serialize;
 use zeroize::Zeroizing;
 
 use crate::wire::{
-    Append, Appended, Approve, Asking, Changes, Connection, Copy, For, Link, Locked, Members,
-    NewCopy, NewSpace, Problem, Remove, Zone, MOST_PART,
+    Append, Appended, Approve, Ask, Asking, Asks, Changes, Connection, Copy, For, Link, Locked,
+    Members, NewCopy, NewSpace, Problem, Remove, SignIn, SignedIn, Told, Ways, Zone, MOST_PART,
 };
-use crate::{text, Device, Error, Keyring, LinkCode, Public, Recovery, Result, Stream};
+use crate::{
+    lock_to, promise, text, Answer, Asker, Device, Error, Keyring, LinkCode, Public, Recovery,
+    Result, Stream,
+};
 
 /// What came in for one stream.
 #[derive(Debug, Default)]
@@ -21,6 +24,8 @@ pub struct News {
     pub last: u64,
     /// Seconds to wait before asking again, at least.
     pub wait: u32,
+    /// A signed-in device wants to be let in: see [`Client::asks`].
+    pub asking: bool,
 }
 
 /// Talks to the service for one device.
@@ -101,6 +106,12 @@ impl Client {
 
     /// Turns sync on. Show the person the recovery code, and keep the keyring in the keychain.
     pub async fn start(&self) -> Result<(Keyring, Recovery)> {
+        self.begin(false).await
+    }
+
+    /// `over`: also if the account this device signed in with has other devices. It leads here from now
+    /// on, and they go on without it.
+    pub async fn begin(&self, over: bool) -> Result<(Keyring, Recovery)> {
         let (keyring, recovery) = (Keyring::default(), Recovery::new());
         let (device, back) = (self.device.public(), recovery.device().public());
         let new = NewSpace {
@@ -109,9 +120,91 @@ impl Client {
             proof: Locked(keyring.vouch(&recovery.secret())),
             device,
             recovery: back,
+            over,
         };
         self.post("/v1/space", &new).await?;
         Ok((keyring, recovery))
+    }
+
+    pub async fn ways(&self) -> Result<Ways> {
+        self.get("/signin").await
+    }
+
+    /// Where the browser goes to sign in. It ends at `back` with a code for [`Client::sign_in`], and
+    /// with `state`.
+    pub fn sign_in_at(&self, way: &str, back: &str, challenge: &str, state: &str) -> String {
+        let back = back.replace(':', "%3A").replace('/', "%2F");
+        format!(
+            "{}/signin/{way}?back={back}&challenge={challenge}&state={state}",
+            self.site
+        )
+    }
+
+    /// `verifier` is what the `challenge` was made from, so a code that leaks is of no use.
+    pub async fn sign_in(&self, code: String, verifier: String) -> Result<SignedIn> {
+        let answer = self.post("/v1/signin", &SignIn { code, verifier }).await?;
+        Ok(serde_json::from_slice(&answer)?)
+    }
+
+    /// Asks the devices of the account this one signed in with. Works for 10 minutes.
+    pub async fn ask(&self, asker: &Asker) -> Result<()> {
+        let device = self.device.public();
+        let ask = Ask {
+            promise: asker.promise(&device),
+            device,
+            answer: None,
+            told: None,
+        };
+        self.post("/v1/ask", &ask).await.map(drop)
+    }
+
+    /// The answer, once there is one. Refused with 404 when the ask is gone.
+    pub async fn answered(&self) -> Result<Option<Answer>> {
+        Ok(self.get::<Ask>("/v1/ask").await?.answer)
+    }
+
+    /// The last step before the person compares numbers. `answer` must not change after this.
+    pub async fn tell(&self, asker: &Asker, answer: &Answer, name: &str) -> Result<()> {
+        let told = Told {
+            nonce: asker.nonce(),
+            name: Locked(lock_to(&answer.lockbox, "name", name.as_bytes())?),
+        };
+        self.post("/v1/ask/told", &told).await.map(drop)
+    }
+
+    /// The first keyring, after the person saw the same number on both. Refused with 403 until then.
+    pub async fn allowed(&self, asker: &Asker, answer: &Answer) -> Result<Keyring> {
+        self.proven(&*asker.secret(&self.device, answer)?).await
+    }
+
+    /// Who wants to be let in, for a device that is in.
+    pub async fn asks(&self) -> Result<Asks> {
+        self.get("/v1/asks").await
+    }
+
+    pub async fn answer(&self, ask: &Ask, answer: &Answer) -> Result<()> {
+        self.post(&format!("/v1/asks/{}/answer", ask.device.id()), answer)
+            .await
+            .map(drop)
+    }
+
+    /// Lets in a device whose number the person compared.
+    pub async fn allow(&self, ask: &Ask, keyring: &Keyring) -> Result<()> {
+        let nonce = ask.told.as_ref().ok_or(Error::Locked)?.nonce;
+        if promise(&ask.device, &nonce) != ask.promise {
+            return Err(Error::Locked);
+        }
+        let approve = Approve {
+            keyring: Locked(keyring.lock_to(&ask.device)?),
+            proof: Some(Locked(keyring.vouch(&*keyring.asker(&ask.device, &nonce)?))),
+        };
+        self.post(&format!("/v1/asks/{}", ask.device.id()), &approve)
+            .await
+            .map(drop)
+    }
+
+    pub async fn refuse(&self, device: &str) -> Result<()> {
+        self.delete(&format!("/v1/asks/{device}")).await
     }
 
     /// Asks to be let in. The person types the code on a device that is in, within 10 minutes;
@@ -192,6 +285,7 @@ impl Client {
                 .get(&format!("/v1/changes?stream={stream}&after={last}"))
                 .await?;
             news.wait = got.wait;
+            news.asking = got.asking;
             if got.copy {
                 let copy: Copy = self.get(&format!("/v1/copy/{stream}")).await?;
                 let mut locked = vec![];

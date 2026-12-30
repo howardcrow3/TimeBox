@@ -11,7 +11,8 @@ use std::fmt;
 #[cfg(feature = "client")]
 pub use client::{Client, News};
 pub use keys::{
-    lock, lock_to, open, random, verify, Device, Keyring, Keys, LinkCode, Lockbox, Public, Recovery,
+    lock, lock_to, number, open, promise, random, verify, Answer, Asker, Device, Keyring, Keys,
+    LinkCode, Lockbox, Public, Recovery,
 };
 use serde::{Deserialize, Serialize};
 

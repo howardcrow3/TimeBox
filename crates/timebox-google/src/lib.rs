@@ -9,7 +9,10 @@ mod reply;
 mod sync;
 
 pub use gmail::Gmail;
-pub use oauth::{OAuthClient, Tokens, GMAIL_READONLY, GMAIL_SEND, SIGN_IN_SCOPES, SIGN_IN_WAIT};
+pub use oauth::{
+    pkce, query_param, random_token, round_trip, OAuthClient, Tokens, GMAIL_READONLY, GMAIL_SEND,
+    SIGNED_IN_PAGE, SIGN_IN_SCOPES, SIGN_IN_WAIT,
+};
 pub use reply::{Letter, Person};
 pub use sync::{fetch, reference, save, Conversation, Message, Need, RECENT, SERVICE, STARRED};
 

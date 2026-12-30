@@ -7,9 +7,18 @@ export type Recipients = { to: { name: string; address: string }[]; from: string
 export type Claude = { desktop: boolean; on: boolean; command: string };
 /** What TimeBox does on a computer while its window is closed. */
 export type Desk = { reminders: boolean; login: boolean };
+export type Way = 'apple' | 'google';
+/** Another device that signed in. The person compares the number. */
+export type Wanting = { id: string; name: string; number: string };
+/** `new`: nothing syncs under that account yet. `syncing`: this device now waits to be let in. `here`: it was in already. */
+export type SignedIn = { email: string | null; account: 'new' | 'syncing' | 'here' };
 /** `code` is shown while this device waits for another one to let it in. */
 export type Sync = {
   on: boolean; code: string | null; syncedAt: number | null; problem: string; leftOut: boolean; address: string;
+  /** This device signed in and waits to be let in. */
+  arriving: { number: string | null; same: boolean } | null;
+  wanting: Wanting[];
+  accounts: Way[];
   members: { id: string; role: 'device' | 'ai'; name: string; since: number; here: boolean }[];
 };
 export type Trial = { daysLeft: number; ended: boolean };
@@ -67,6 +76,14 @@ export const api = {
   syncStart: () => invoke<string>('sync_start'),
   syncAsk: () => invoke<void>('sync_ask'),
   syncStopAsking: () => invoke<void>('sync_stop_asking'),
+  syncWays: () => invoke<Record<Way, boolean>>('sync_ways'),
+  syncSignIn: (way: Way) => invoke<SignedIn>('sync_sign_in', { way }),
+  syncCancelSignIn: () => invoke<void>('sync_cancel_sign_in'),
+  syncBegin: (over: boolean) => invoke<string>('sync_begin', { over }),
+  syncSame: () => invoke<void>('sync_same'),
+  syncAllow: (id: string, number: string) => invoke<void>('sync_allow', { id, number }),
+  syncRefuse: (id: string) => invoke<void>('sync_refuse', { id }),
+  syncLook: (on: boolean) => invoke<void>('sync_look', { on }),
   syncRecover: (code: string) => invoke<void>('sync_recover', { code }),
   syncAdd: (code: string) => invoke<void>('sync_add', { code }),
   syncRemove: (id: string) => invoke<void>('sync_remove', { id }),

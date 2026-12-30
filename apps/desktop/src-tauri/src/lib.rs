@@ -1,5 +1,6 @@
 //! The app window and the commands its screens call. All the rules live in `timebox-core`.
 mod ai;
+mod browser;
 #[cfg(desktop)]
 mod claude;
 #[cfg(desktop)]
@@ -211,6 +212,14 @@ pub fn run() {
             sync::sync_start,
             sync::sync_ask,
             sync::sync_stop_asking,
+            sync::sync_ways,
+            sync::sync_sign_in,
+            sync::sync_cancel_sign_in,
+            sync::sync_begin,
+            sync::sync_same,
+            sync::sync_allow,
+            sync::sync_refuse,
+            sync::sync_look,
             sync::sync_recover,
             sync::sync_add,
             sync::sync_remove,

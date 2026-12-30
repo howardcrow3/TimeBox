@@ -141,3 +141,31 @@ fn a_keyring_only_grows() {
     assert!(!Keyring::default().follows(&old));
     assert_eq!(new.mail_key(), old.mail_key());
 }
+
+#[test]
+fn both_devices_show_one_number_and_only_then_trust_each_other() {
+    let ring = Keyring::default();
+    let phone = Device::new();
+    let me = phone.public();
+    let asker = Asker::new();
+    let promise = asker.promise(&me);
+    let answer = ring.answer(&me, &promise);
+    // Any device that is in answers the same.
+    assert_eq!(ring.clone().answer(&me, &promise), answer);
+    let shown = number(&me, &asker.nonce(), &answer);
+    assert_eq!((shown.len(), shown.as_bytes()[3]), (7, b' '));
+
+    let proof = ring.vouch(&ring.asker(&me, &asker.nonce()).unwrap());
+    ring.vouched(&asker.secret(&phone, &answer).unwrap(), &proof)
+        .unwrap();
+
+    // Someone in between has other keys on one side, so the numbers differ and the proof fails.
+    let theirs = Keyring::default();
+    let false_answer = theirs.answer(&me, &promise);
+    assert_ne!(number(&me, &asker.nonce(), &false_answer), shown);
+    let false_secret = asker.secret(&phone, &false_answer).unwrap();
+    assert!(ring.vouched(&false_secret, &proof).is_err());
+    let other = Device::new().public();
+    assert_ne!(ring.answer(&other, &promise).nonce, answer.nonce);
+    assert_ne!(asker.promise(&other), promise);
+}
