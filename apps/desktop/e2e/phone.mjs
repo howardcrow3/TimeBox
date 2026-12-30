@@ -1,10 +1,20 @@
 // A simulated iPhone, through Appium on port 4723. TimeBox has to be installed on it, and UDID says which one it is.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 
+/** Not with fetch, which gives up after 5 minutes: on a slow day a simulator needs longer to start. */
 export async function call(method, url, body) {
-  const r = await fetch(`http://127.0.0.1:4723${url}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-  const { value } = await r.json();
+  const text = await new Promise((done, failed) => {
+    const r = http.request({ host: '127.0.0.1', port: 4723, path: url, method, headers: { 'content-type': 'application/json' } }, async (answer) => {
+      let all = '';
+      for await (const part of answer.setEncoding('utf8')) all += part;
+      done(all);
+    });
+    r.on('error', failed);
+    r.end(body && JSON.stringify(body));
+  });
+  const { value } = JSON.parse(text);
   if (value?.error) throw new Error(`${value.error}: ${value.message}`);
   return value;
 }
