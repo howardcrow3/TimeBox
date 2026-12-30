@@ -19,6 +19,7 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - working-directory: .
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -31,7 +32,10 @@ jobs:
             [ -n "$(printenv "$name")" ] || { echo "::error::The secret $name is missing"; ok=no; }
           done
           [ $ok = yes ]
-          case "$APPLE_API_KEY_P8" in *"BEGIN PRIVATE KEY"*) ;; *) echo "::error::APPLE_API_KEY_P8 has to be all the text in the .p8 file"; exit 1;; esac
+          apps/desktop/src-tauri/ios/key.sh "$RUNNER_TEMP/key.p8"
+          rm "$RUNNER_TEMP/key.p8"
+          echo "$APPLE_API_KEY" | grep -Eq '^[A-Z0-9]{10}$' || { echo "::error::APPLE_API_KEY has to be the Key ID: 10 letters and numbers, and nothing else"; exit 1; }
+          echo "$APPLE_API_ISSUER" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' || { echo "::error::APPLE_API_ISSUER has to be the Issuer ID: 36 characters with four dashes, and nothing else"; exit 1; }
 
   iphone:
     needs: check
@@ -52,11 +56,11 @@ jobs:
       - run: npm ci
       - run: src-tauri/ios/prepare.sh
       - name: Save the key where Apple's tools look
-        env: { P8: "${{ secrets.APPLE_API_KEY_P8 }}" }
+        env: { APPLE_API_KEY_P8: "${{ secrets.APPLE_API_KEY_P8 }}" }
         run: |
           mkdir -p ~/.appstoreconnect/private_keys
           file=~/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8
-          (umask 077; printf '%s\n' "$P8" > "$file")
+          src-tauri/ios/key.sh "$file"
           echo "APPLE_API_KEY_PATH=$file" >> "$GITHUB_ENV"
       # Apple takes each build number once.
       - run: >-
