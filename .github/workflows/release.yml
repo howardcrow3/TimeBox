@@ -5,6 +5,8 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      # GitHub lets this workflow tag a commit only if its .github is the same as the newest one's. If it isn't, commit
+      # the newest .github on top of the earlier commit, merge that without its changes, and name it here.
       commit: { type: string, default: "", description: "An earlier commit to release instead of the newest" }
 
 permissions:
