@@ -202,7 +202,7 @@
             {/if}
           </div>
         {:else if available === false}
-          <p class="fine">This early version can't sign in to Google yet.</p>
+          <p class="fine">This version of TimeBox can't connect to Gmail yet.</p>
         {/if}
         {#if error}<p class="fine late" role="alert">{error}</p>{/if}
       </section>

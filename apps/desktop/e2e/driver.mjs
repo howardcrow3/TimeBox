@@ -49,7 +49,7 @@ export function computer(port, more = {}) {
     }
     throw new Error(`"${name}" never appeared. On screen:\n${await run('return document.body.innerText')}`);
   }
-  const click = async (name) => call('POST', `${at}/element/${await find(name)}/click`, {});
+  const click = async (name, tag) => call('POST', `${at}/element/${await find(name, tag)}/click`, {});
   const type = async (name, text) => call('POST', `${at}/element/${await find(name, 'input,textarea')}/value`, { text: text.replace('\n', '\uE007') });
   /** Date, time and select boxes, whose own pop-ups a driver can't use. */
   const set = async (name, value) => {

@@ -25,7 +25,7 @@ try {
     await mac.click('Connections');
     await mac.sees('#conns', 'Sign in with Google');
     await mac.shot('signin-off');
-    await mac.click('Sign in with Google');
+    await mac.click('Sign in with Google', '.accounts button');
     await mac.sees('#conns', 'Nothing syncs under ann@example.com yet', false, 15);
     await mac.shot('signin-new');
     await mac.click('Start syncing from here');
@@ -37,7 +37,7 @@ try {
     await phone.launch();
     await phone.add('Call the plumber');
     await phone.click('Connections');
-    await phone.click('Sign in with Google');
+    await phone.click('Sign in with Google', '.accounts button');
     await phone.sees('#conns', 'You are signed in', false, 15);
     await phone.shot('signin-waiting');
     await mac.sees('#wanting', 'My iPhone wants to sync your tasks', false, 45);
@@ -68,13 +68,13 @@ try {
     await mac.sees('#conns', 'My iPhone', true);
     await phone.click('Connections');
     await phone.sees('#conns', 'Sync was turned off for this device', false, 45);
-    await phone.click('Sign in with Google');
+    await phone.click('Sign in with Google', '.accounts button');
     await mac.sees('#wanting', 'My iPhone', false, 45);
     await mac.click("Don't allow");
     await phone.sees('#conns', 'This device was not let in', false, 20);
   });
   await step('starts again from here when the other devices are gone', async () => {
-    await phone.click('Sign in with Google');
+    await phone.click('Sign in with Google', '.accounts button');
     await phone.click("I don't have my other devices");
     await phone.shot('signin-lost');
     await phone.click('Start again from here');
