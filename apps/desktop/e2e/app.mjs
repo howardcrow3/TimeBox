@@ -172,6 +172,7 @@ try {
     await click('Remind me when a task is due');
     await click('For you');
     await click('Connections');
+    await sees('#conns', 'Remind me when a task is due');
     const on = await run(`return document.querySelector('.svc input').checked`);
     assert.equal(on, false);
   });

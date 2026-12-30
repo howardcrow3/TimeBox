@@ -126,6 +126,23 @@ fn open(app: &tauri::App) -> Answer<Mutex<Store>> {
         .map_err(text)
 }
 
+/// iOS keeps the page off the notch and the home indicator by itself once a keyboard has been open, which leaves a
+/// blank strip. The page already does that (`safe-area-inset` in style.css), so iOS is told not to.
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code)]
+fn fill_screen(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use objc2::{msg_send, runtime::AnyObject};
+    const NEVER: isize = 2; // UIScrollViewContentInsetAdjustmentNever
+    window.with_webview(|webview| {
+        let view = webview.inner().cast::<AnyObject>();
+        // SAFETY: this runs on the main thread, and `view` is the window's WKWebView, which has a scroll view.
+        unsafe {
+            let scroll: *mut AnyObject = msg_send![view, scrollView];
+            let () = msg_send![scroll, setContentInsetAdjustmentBehavior: NEVER];
+        }
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default();
@@ -154,7 +171,11 @@ pub fn run() {
             app.manage(voice::open(app)?);
             // Only now, because its first questions need all of the above.
             for window in &app.config().app.windows {
-                tauri::WebviewWindowBuilder::from_config(app, window)?.build()?;
+                let window = tauri::WebviewWindowBuilder::from_config(app, window)?.build()?;
+                #[cfg(target_os = "ios")]
+                fill_screen(&window)?;
+                #[cfg(not(target_os = "ios"))]
+                drop(window);
             }
             mail::start(app.handle());
             sync::start(app.handle());

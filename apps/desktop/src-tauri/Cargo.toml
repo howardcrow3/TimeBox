@@ -43,5 +43,8 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 timebox-mcp = { path = "../../../crates/timebox-mcp" }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+
 [lints]
 workspace = true
