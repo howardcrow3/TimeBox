@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/timebox-ai", "crates/timebox-core", "crates/timebox-devices", "crates/timebox-google", "crates/timebox-mcp", "crates/timebox-sync", "apps/desktop/src-tauri", "service"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 publish = false
 

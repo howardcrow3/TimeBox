@@ -152,7 +152,7 @@ body{font-size:14.5px}
 #shell{display:flex;flex-direction:column;padding:0;gap:0}
 #nav{display:none}.phone{display:inline-flex}
 #left{flex:1;background:none;box-shadow:none;border-radius:0}
-.lhead{padding:20px 16px 8px}.lhead h1{font-size:22px}
+.lhead{padding:20px 16px 8px;gap:12px}.lhead h1{font-size:22px}
 #list{padding:0 12px 14px}#list:last-child{padding-bottom:100px}
 .row{background:var(--raised);border-radius:0;box-shadow:none!important}.pick{padding:13px 14px}.tick{margin-top:12px}.tick:after{content:"";position:absolute;width:44px;height:44px}
 .row b{font-size:14.5px}.row small{font-size:12.5px}
@@ -196,8 +196,14 @@ body{font-size:14.5px}
 #nav .slot{padding:2px 0}
 @media(max-width:759px){
 .facts input,.facts select{height:44px;font-size:16px}.step label,.step button{min-height:44px}.step button{width:44px}.steps form input{height:44px;font-size:16px}
-#shell.menu #nav{display:flex;flex:1;border-radius:0;gap:8px;padding:16px}#shell.menu #left,#shell.menu #right,#shell.menu #conns{display:none}#shell.menu .nav{min-height:44px;font-size:15px}
+/* The menu comes from the side its button is on, and closes where it was opened. */
+#shell.drawer #nav{display:flex;position:fixed;z-index:6;inset:0 auto 0 0;width:min(320px,84vw);border-radius:0 22px 22px 0;gap:8px;padding:calc(20px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));box-shadow:var(--elev-2)}
+#shell.drawer .brand{padding:0 0 12px}#shell.drawer .nav{min-height:44px;font-size:15px}
+.scrim{display:block;position:fixed;z-index:5;inset:0;background:rgba(20,17,12,.38)}
 }
+@media(max-width:759px) and (prefers-reduced-motion:no-preference){#shell.drawer #nav{animation:from-left .2s ease-out}.scrim{animation:dim .2s}}
+@keyframes from-left{from{transform:translateX(-100%)}}
+@keyframes dim{from{opacity:0}}
 
 /* safe areas on a phone */
 @media(max-width:759px){

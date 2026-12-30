@@ -64,6 +64,16 @@ try {
     assert.ok(box.y + box.height <= keys.y, 'the keyboard covers the add bar');
   }
   await shot('added');
+
+  // The menu opens on the side its button is on, and closes in the same place.
+  await call('POST', `${at}/element/${(await find('label == "Lists and connections"')).id}/click`, {});
+  await new Promise((r) => setTimeout(r, 1000));
+  await shot('menu');
+  const close = await find('label == "Close the menu"');
+  console.log({ close });
+  assert.ok(close.x < 40, 'the menu does not close where it opened');
+  await call('POST', `${at}/element/${close.id}/click`, {});
+  await task('Buy milk');
   console.log('All passed');
 } catch (e) {
   await shot('failed').catch(() => {});

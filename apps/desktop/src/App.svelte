@@ -293,10 +293,10 @@
   </div>
 {/snippet}
 
-<div id="shell" class={{ menu, open: view !== 'connections' && !!current, news: update && update.version !== later }}>
+<div id="shell" class={{ drawer: menu, open: view !== 'connections' && !!current, news: update && update.version !== later }}>
   {#if update && update.version !== later}<UpdateBanner {update} onlater={() => (later = update!.version)} />{/if}
   <aside id="nav" class="panel">
-    <button class="btn ico phone" aria-label="Back to the tasks" onclick={() => (menu = false)}><Icon name="arrow-left" /></button><div class="brand"><Mark />TimeBox</div>
+    <div class="brand"><button class="btn ico phone" aria-label="Close the menu" onclick={() => (menu = false)}><Icon name="x" /></button><Mark />TimeBox</div>
     <nav aria-label="Main">
       {#snippet link(k: View, name: string, icon: string, count: number)}
         <button class="nav" title={name} aria-current={view === k ? 'page' : undefined} onclick={() => show(k)}>
@@ -321,14 +321,15 @@
     {/if}
   </aside>
 
+  {#if menu}<button class="scrim phone" tabindex="-1" aria-hidden="true" onclick={() => (menu = false)}></button>{/if}
   {#if view === 'connections'}
     <Connections {accounts} {ai} {voice} {sync} {trial} {now} {change} updates={update !== undefined} />
   {:else}
     <section id="left" class="panel" aria-label="Tasks">
       <div class="lhead">
+        <button class="btn ico phone" aria-label="Lists and connections" onclick={() => (menu = true)}><Icon name="list" /></button>
         <h1>{heading}</h1>
         <button class="btn ico" aria-label="Search tasks" aria-expanded={finding} onclick={find}><Icon name="magnifying-glass" /></button>
-        <button class="btn ico phone" aria-label="Lists and connections" onclick={() => (menu = true)}><Icon name="list" /></button>
       </div>
       {#if finding}<div class="slot"><input type="search" placeholder="Search tasks" aria-label="Search tasks" bind:this={findBox} bind:value={search} /></div>{/if}
       <div id="list">

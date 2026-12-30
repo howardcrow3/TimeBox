@@ -2,6 +2,10 @@
 
 The Release workflow puts the section of the version it releases on the release's page.
 
+## 0.1.4
+
+- On a phone, the menu and its button are on the left, and the menu closes in the same place.
+
 ## 0.1.3
 
 - Adding a task is quicker, and the same on every device: type in "Add a task" at the bottom of the list and press Enter. The box stays ready for the next one. Pick Today, Tomorrow or a date there if the task has one.

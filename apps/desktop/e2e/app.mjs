@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { computer, step } from './driver.mjs';
+import { computer, sleep, step } from './driver.mjs';
 
 const { env, launch, quit, call, run, click, type, set, sees, shot, add, end } = computer(Number(process.env.PORT || 4455));
 const claude = path.join(env.XDG_CONFIG_HOME, 'Claude');
@@ -203,6 +203,13 @@ try {
     assert.ok(wide <= 0, `the page is ${wide}px too wide`);
     await click('Back to the list');
     await click('Lists and connections');
+    await sleep(300);
+    await shot('phone-menu');
+    const [close, menu] = await run(`return ['#nav .btn', '#nav'].map((s) => document.querySelector(s).getBoundingClientRect().left)`);
+    assert.ok(menu === 0 && close < 30, `the menu is not on the left: ${menu}, ${close}`);
+    await click('Close the menu');
+    await click('Lists and connections');
+    await sleep(300);
     await click('Home');
     await sees('#left h1', 'Home');
   });
