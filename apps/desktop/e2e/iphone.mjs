@@ -14,7 +14,7 @@ const { sessionId } = await call('POST', '/session', {
   capabilities: {
     alwaysMatch: {
       platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:udid': process.env.UDID, 'appium:bundleId': 'studio.turtlebox.timebox',
-      'appium:forceSimulatorSoftwareKeyboardPresence': true, 'appium:wdaLaunchTimeout': 600000, 'appium:newCommandTimeout': 300,
+      'appium:forceSimulatorSoftwareKeyboardPresence': true, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 600000, 'appium:newCommandTimeout': 300,
     },
   },
 });

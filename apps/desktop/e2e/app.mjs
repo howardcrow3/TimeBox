@@ -195,7 +195,7 @@ try {
     /** Opens the menu and waits until it has slid in. */
     const openMenu = async () => {
       await click('Lists and connections');
-      for (let n = 0; n < 100 && (await run(`return document.querySelector('#nav').getAnimations().some((a) => a.playState !== 'finished')`)); n++) await sleep(50);
+      for (let n = 0; n < 100 && (await run(`return document.querySelector('#nav').getBoundingClientRect().left !== 0 || !document.querySelector('.scrim')`)); n++) await sleep(50);
     };
     await call('POST', `/window/rect`, { width: 400, height: 800 });
     await click('Back to the list');
