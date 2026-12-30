@@ -192,6 +192,11 @@ try {
     await click('Fix the gate');
   });
   await step('fits a phone-sized window', async () => {
+    /** Opens the menu and waits until it has slid in. */
+    const openMenu = async () => {
+      await click('Lists and connections');
+      for (let n = 0; n < 100 && (await run(`return document.querySelector('#nav').getAnimations().some((a) => a.playState !== 'finished')`)); n++) await sleep(50);
+    };
     await call('POST', `/window/rect`, { width: 400, height: 800 });
     await click('Back to the list');
     await sees('#left h1', 'For you');
@@ -203,14 +208,12 @@ try {
     const wide = await run('return document.documentElement.scrollWidth - innerWidth');
     assert.ok(wide <= 0, `the page is ${wide}px too wide`);
     await click('Back to the list');
-    await click('Lists and connections');
-    await sleep(300);
+    await openMenu();
     await shot('phone-menu');
     const [close, menu] = await run(`return ['#nav .btn', '#nav'].map((s) => document.querySelector(s).getBoundingClientRect().left)`);
     assert.ok(menu === 0 && close < 30, `the menu is not on the left: ${menu}, ${close}`);
     await click('Close the menu');
-    await click('Lists and connections');
-    await sleep(300);
+    await openMenu();
     await click('Home');
     await sees('#left h1', 'Home');
   });
