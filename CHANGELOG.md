@@ -5,6 +5,7 @@ The Release workflow puts the section of the version it releases on the release'
 ## 0.1.4
 
 - On a phone, the menu and its button are on the left, and the menu closes in the same place.
+- The page you see after signing in to Google no longer says that TimeBox never sends mail. It sends an email only when you press Send.
 
 ## 0.1.3
 
