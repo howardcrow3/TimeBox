@@ -680,6 +680,7 @@ pub fn start(app: &AppHandle) {
                 Ok(Some(w)) => (since, wait) = (Some(Instant::now()), w),
                 Ok(None) => {}
                 Err(why) => {
+                    crate::problems::again(&app, "sync", &why);
                     let was =
                         std::mem::replace(&mut app.state::<Sync>().state().problem, why.clone());
                     if was != why {

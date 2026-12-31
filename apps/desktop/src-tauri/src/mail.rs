@@ -12,7 +12,7 @@ use timebox_google::{
 };
 use tokio::sync::Notify;
 
-use crate::{ai, secrets, text, Answer, Tasks};
+use crate::{ai, problems, secrets, text, Answer, Tasks};
 
 const EVERY: Duration = Duration::from_secs(300);
 
@@ -188,6 +188,7 @@ pub async fn check(app: &AppHandle) -> Answer<()> {
             }
             Err(e) => e,
         };
+        problems::again(app, "mail", &problem);
         // It can have been disconnected while it was being read.
         let _ = tasks.store()?.checked(&a.id, &problem);
     }

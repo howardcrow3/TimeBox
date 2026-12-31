@@ -13,7 +13,7 @@ export const step = async (name, f) => { await f(); console.log('ok  ', name); }
 /** One computer with TimeBox on it. */
 export function computer(port, more = {}) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'timebox-e2e-'));
-  const env = { ...process.env, XDG_DATA_HOME: data, XDG_CONFIG_HOME: path.join(data, 'config'), TAURI_WEBVIEW_AUTOMATION: 'true', ...more };
+  const env = { ...process.env, HOME: data, XDG_DATA_HOME: data, XDG_CONFIG_HOME: path.join(data, 'config'), TAURI_WEBVIEW_AUTOMATION: 'true', ...more };
   const driver = spawn('WebKitWebDriver', [`--port=${port}`], { env, stdio: 'inherit' });
   async function call(method, url, body) {
     const r = await fetch(`http://127.0.0.1:${port}${url}`, { method, body: body && JSON.stringify(body) });
@@ -49,7 +49,12 @@ export function computer(port, more = {}) {
     }
     throw new Error(`"${name}" never appeared. On screen:\n${await run('return document.body.innerText')}`);
   }
-  const click = async (name, tag) => call('POST', `${at}/element/${await find(name, tag)}/click`, {});
+  /** The driver itself scrolls only to what is outside the window, not to what a panel hides. */
+  async function click(name, tag) {
+    const id = await find(name, tag);
+    await run(`arguments[0].scrollIntoViewIfNeeded?.() ?? arguments[0].scrollIntoView({ block: 'nearest' })`, { 'element-6066-11e4-a52e-4f735466cecf': id });
+    await call('POST', `${at}/element/${id}/click`, {});
+  }
   const type = async (name, text) => call('POST', `${at}/element/${await find(name, 'input,textarea')}/value`, { text: text.replace('\n', '\uE007') });
   /** Date, time and select boxes, whose own pop-ups a driver can't use. */
   const set = async (name, value) => {

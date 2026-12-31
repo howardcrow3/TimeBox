@@ -2,6 +2,12 @@
 
 The Release workflow puts the section of the version it releases on the release's page.
 
+## 0.1.7
+
+- Turn TimeBox on in Claude Code with one button, under Connections. There is nothing to paste in a terminal any more.
+- When something fails, TimeBox sends Turtlebox a short code that says what failed and why, with its version and the kind of device. It never sends your tasks, your email or who you are. You can turn this off when TimeBox first says so, or later under Connections, "When something fails".
+- TimeBox keeps a log of what failed on your computer. "Show the log" under Connections opens it.
+
 ## 0.1.6
 
 - When signing in does not finish, the page in the browser says why.

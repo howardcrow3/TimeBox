@@ -1,10 +1,17 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke as call } from '@tauri-apps/api/core';
+
+/** What fails goes into TimeBox's log (problems.rs), and still to whoever asked. */
+const invoke = <T>(what: string, args?: Record<string, unknown>) =>
+  call<T>(what, args).catch((said: unknown) => {
+    void call('problem', { what, said: String(said) }).catch(() => {});
+    throw said;
+  });
 
 export type Entry = { id: string; at: number; who: 'you' | 'ai' | 'other'; name: string; text: string; imported: boolean };
 export type Ai = { unavailable: string; on: boolean; here: boolean; getting: boolean; gotBytes: number; sizeBytes: number; problem: string };
 export type Recipients = { to: { name: string; address: string }[]; from: string; allowed: boolean };
-/** `desktop`: Claude Desktop is on this computer. `command` adds TimeBox to Claude Code. */
-export type Claude = { desktop: boolean; on: boolean; command: string };
+/** Whether each of Claude's apps uses TimeBox, or null when it is not on this computer. */
+export type Claude = { desktop: boolean | null; code: boolean | null };
 /** What TimeBox does on a computer while its window is closed. */
 export type Desk = { reminders: boolean; login: boolean };
 export type Way = 'apple' | 'google';
@@ -117,7 +124,10 @@ export const api = {
   listen: () => invoke<void>('listen'),
   heard: (keep: boolean) => invoke<string>('heard', { keep }),
   claude: () => invoke<Claude>('claude'),
-  setClaude: (on: boolean) => invoke<void>('set_claude', { on }),
+  setClaude: (place: 'desktop' | 'code', on: boolean) => invoke<void>('set_claude', { place, on }),
+  problems: () => invoke<{ on: boolean; seen: boolean }>('problems'),
+  setProblems: (on: boolean) => invoke<void>('set_problems', { on }),
+  showLog: () => invoke<void>('show_log'),
   desk: () => invoke<Desk>('desk'),
   setReminders: (on: boolean) => invoke<void>('set_reminders', { on }),
   setLogin: (on: boolean) => invoke<void>('set_login', { on }),

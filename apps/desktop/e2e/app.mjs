@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { computer, sleep, step } from './driver.mjs';
 
-const { env, launch, quit, call, run, click, type, set, sees, shot, add, end } = computer(Number(process.env.PORT || 4455));
+const { env, launch, quit, call, run, click, type, set, sees, shot, add, end } = computer(Number(process.env.PORT || 4455), { TIMEBOX_PROBLEM_SITE: 'http://127.0.0.1:4470' });
 const claude = path.join(env.XDG_CONFIG_HOME, 'Claude');
 fs.mkdirSync(claude, { recursive: true });
 fs.writeFileSync(path.join(env.XDG_CONFIG_HOME, 'user-dirs.dirs'), `XDG_DOWNLOAD_DIR="${env.XDG_DATA_HOME}"\n`);
@@ -16,6 +16,16 @@ let newest;
 const updates = http.createServer((_, res) => {
   res.writeHead(newest ? 200 : 404).end(newest && JSON.stringify({ version: newest, platforms: { 'linux-x86_64': { url: 'http://127.0.0.1:4456/none', signature: '' } } }));
 }).listen(4456, '127.0.0.1');
+// Stands in for Turtlebox, which is told what fails.
+const told = [];
+const problems = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const part of req) body += part;
+  told.push({ to: req.url, ...JSON.parse(body) });
+  res.writeHead(202).end('{}');
+}).listen(4470, '127.0.0.1');
+const code = path.join(env.HOME, '.claude.json');
+fs.writeFileSync(code, '{"theirs":[1,2.5],"mcpServers":{"other":{"command":"x"}}}', { mode: 0o600 });
 /** Asks the connector one thing, started the way Claude's settings say. */
 async function asClaude(name, args) {
   const { command, args: flags } = JSON.parse(fs.readFileSync(path.join(claude, 'claude_desktop_config.json'))).mcpServers.timebox;
@@ -35,6 +45,13 @@ try {
     await sees('#nav', 'Where it came from', true);
     await sees('#nav', 'Connect Gmail', !process.env.TIMEBOX_GOOGLE_CLIENT_ID);
     await sees('#nav', 'Handed off', true);
+  });
+  await step('says once that failures are sent', async () => {
+    await sees('#news', 'sends Turtlebox a short code');
+    if (process.env.SHOTS) await sleep(2000); // Its first picture can come before the letters.
+    await shot('problems');
+    await click('OK');
+    await sees('#shell', 'sends Turtlebox a short code', true);
   });
   await step('adds tasks by hand', async () => {
     await add('Book the dentist');
@@ -139,7 +156,7 @@ try {
       await click('Cancel');
       await sees('#conns', 'Waiting for Google', true);
       await sees('#conns', 'Sign in with Google');
-    } else await sees('#conns', "can't sign in to Google yet");
+    } else await sees('#conns', "can't connect to Gmail yet");
     await sees('#conns', 'This build of TimeBox does not include it');
     await click('For you');
     await click('Fix the gate');
@@ -148,7 +165,12 @@ try {
   await step('Claude asks something, gets the answer and finishes the task', async () => {
     await click('Connections');
     await click('Turn on in Claude Desktop');
-    await sees('#conns', 'Restart Claude');
+    await sees('#conns', 'Quit Claude Desktop and open it again');
+    await click('Turn on in Claude Code');
+    await sees('#conns', 'Start a new session in Claude Code');
+    const all = JSON.parse(fs.readFileSync(code));
+    assert.deepEqual([all.theirs, Object.keys(all.mcpServers), all.mcpServers.timebox.args], [[1, 2.5], ['other', 'timebox'], ['--mcp']]);
+    assert.equal(fs.statSync(code).mode & 0o777, 0o600);
     await shot('claude');
     await click('For you');
     const { id } = await asClaude('add_task', { title: 'Pick a colour for the site', ask: 'Blue or green?', options: ['Blue', 'Green'], project: 'Website' });
@@ -173,7 +195,7 @@ try {
     await click('For you');
     await click('Connections');
     await sees('#conns', 'Remind me when a task is due');
-    const on = await run(`return document.querySelector('.svc input').checked`);
+    const on = await run(`return [...document.querySelectorAll('.svc')].find((l) => l.innerText.includes('Remind me')).querySelector('input').checked`);
     assert.equal(on, false);
   });
   await step('finds an update, offers it, and says so when it does not install', async () => {
@@ -186,6 +208,11 @@ try {
     await shot('update');
     await click('Install and restart');
     await sees('#news', 'The update did not install');
+    const said = () => told.find((t) => t.code === 'install_update.other');
+    for (let n = 0; n < 100 && !said(); n++) await sleep(50);
+    // Nothing else goes with it.
+    assert.deepEqual({ ...said(), version: '' }, { to: '/v1/problem', app: 'timebox', version: '', os: 'linux', code: 'install_update.other' });
+    assert.match(fs.readFileSync(path.join(env.HOME, 'studio.turtlebox.timebox/logs/timebox.log'), 'utf8'), /install_update\.other: The update did not install/);
     await click('Later');
     await sees('#shell', '9.9.9', true);
     await click('For you');
@@ -255,4 +282,5 @@ try {
 } finally {
   end();
   updates.close();
+  problems.close();
 }

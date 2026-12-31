@@ -6,6 +6,7 @@ mod claude;
 #[cfg(desktop)]
 mod desk;
 mod mail;
+mod problems;
 mod secrets;
 mod sync;
 mod trial;
@@ -178,6 +179,7 @@ pub fn run() {
                 #[cfg(not(target_os = "ios"))]
                 drop(window);
             }
+            problems::start(app.handle());
             mail::start(app.handle());
             sync::start(app.handle());
             #[cfg(any(windows, target_os = "macos"))]
@@ -208,6 +210,11 @@ pub fn run() {
             share,
             trial::trial,
             trial::export,
+            problems::problem,
+            problems::problems,
+            problems::set_problems,
+            #[cfg(desktop)]
+            problems::show_log,
             sync::sync_status,
             sync::sync_start,
             sync::sync_ask,

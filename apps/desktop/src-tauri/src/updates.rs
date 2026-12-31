@@ -45,6 +45,9 @@ pub fn start(app: &AppHandle) {
             let now = SystemTime::now();
             if due(last, now) {
                 let found = tauri::async_runtime::block_on(check_update(app.clone()));
+                if let Err(why) = &found {
+                    crate::problems::again(&app, "updates", why);
+                }
                 last = Some((now, found.is_ok()));
                 if cfg!(feature = "update-test") {
                     println!("update check: {:?}", found.map(|u| u.map(|u| u.version)));

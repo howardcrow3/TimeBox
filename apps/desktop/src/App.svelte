@@ -25,6 +25,13 @@
   /** Undefined where the app can't update itself: a phone gets updates from its app store. */
   let update = $state<Update | null>();
   let later = $state('');
+  /** Nobody has said yet that failures are sent. */
+  let untold = $state(false);
+  void api.problems().then((p) => (untold = !p.seen), () => {});
+  async function told(on: boolean) {
+    untold = false;
+    await api.setProblems(on).catch(() => {});
+  }
   void api.googleAvailable().then((a) => (google = a));
   let drafting = $state<Record<string, boolean>>({});
   let lists = $state<List[]>([]);
@@ -306,8 +313,15 @@
 {/snippet}
 
 {#if sync?.wanting[0]}{#key sync.wanting[0].id}<Wanting one={sync.wanting[0]} {reload} />{/key}{/if}
-<div id="shell" inert={!!sync?.wanting.length} class={{ drawer: menu, open: view !== 'connections' && !!current, news: update && update.version !== later }}>
-  {#if update && update.version !== later}<UpdateBanner {update} onlater={() => (later = update!.version)} />{/if}
+<div id="shell" inert={!!sync?.wanting.length} class={{ drawer: menu, open: view !== 'connections' && !!current, news: (update && update.version !== later) || untold }}>
+  {#if update && update.version !== later}<UpdateBanner {update} onlater={() => (later = update!.version)} />
+  {:else if untold}
+    <div id="news" class="panel">
+      <p role="status">When something fails, TimeBox sends Turtlebox a short code that says what. It never sends your tasks, your email or who you are.</p>
+      <button class="btn" onclick={() => told(true)}>OK</button>
+      <button class="btn" onclick={() => told(false)}>Don't send</button>
+    </div>
+  {/if}
   <aside id="nav" class="panel">
     <div class="brand"><button class="btn ico phone" aria-label="Close the menu" onclick={() => (menu = false)}><Icon name="x" /></button><Mark />TimeBox</div>
     <nav aria-label="Main">

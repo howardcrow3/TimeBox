@@ -2,7 +2,7 @@
 //! and talk to `timebox-mcp`.
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use timebox_core::Store;
 
@@ -47,8 +47,21 @@ fn folders() -> Vec<PathBuf> {
     all
 }
 
-fn read(folder: &Path) -> Answer<Map<String, Value>> {
-    let text = match std::fs::read_to_string(folder.join(FILE)) {
+/// The settings files of one of Claude's apps, if it is on this computer.
+fn files(app: App) -> Vec<PathBuf> {
+    match app {
+        App::Desktop => folders().iter().map(|f| f.join(FILE)).collect(),
+        // Made the first time Claude Code runs. The Code tab in Claude Desktop reads it too.
+        App::Code => dirs::home_dir()
+            .map(|h| h.join(".claude.json"))
+            .filter(|f| f.is_file())
+            .into_iter()
+            .collect(),
+    }
+}
+
+fn read(file: &Path) -> Answer<Map<String, Value>> {
+    let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(e) => return Err(format!("Claude's settings could not be read: {e}")),
@@ -60,16 +73,26 @@ fn read(folder: &Path) -> Answer<Map<String, Value>> {
     serde_json::from_str(text).map_err(|_| {
         format!(
             "Claude's settings file is not in order, so TimeBox left it alone: {}",
-            folder.join(FILE).display()
+            file.display()
         )
     })
 }
 
+/// In a folder of Claude Desktop.
 const FILE: &str = "claude_desktop_config.json";
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum App {
+    Desktop,
+    Code,
+}
+
 /// Adds TimeBox to one settings file, or takes it out, and leaves everything else in it as it was.
-fn change(folder: &Path, program: Option<&str>) -> Answer<()> {
-    let mut all = read(folder)?;
+fn change(file: &Path, program: Option<&str>) -> Answer<()> {
+    // Some people keep their settings elsewhere and link to them.
+    let file = &file.canonicalize().unwrap_or_else(|_| file.into());
+    let mut all = read(file)?;
     let servers = all
         .entry("mcpServers")
         .or_insert_with(|| json!({}))
@@ -77,18 +100,27 @@ fn change(folder: &Path, program: Option<&str>) -> Answer<()> {
         .ok_or("Claude's settings file is not in order, so TimeBox left it alone.")?;
     match program {
         Some(p) => {
-            servers.insert(NAME.into(), json!({ "command": p, "args": [FLAG] }));
+            let ours = json!({ "type": "stdio", "command": p, "args": [FLAG] });
+            servers.insert(NAME.into(), ours);
         }
         None => {
             servers.remove(NAME);
         }
     }
     let text = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
-    // Written beside it first, so that a full disk can't leave half a file.
-    let (new, file) = (folder.join(format!("{FILE}.timebox")), folder.join(FILE));
-    std::fs::write(&new, text + "\n")
-        .and_then(|()| std::fs::rename(&new, &file))
-        .map_err(|e| format!("Claude's settings could not be changed: {e}"))
+    // Written beside it first, so that a full disk can't leave half a file. Only then does it take the
+    // file's place, and nobody can read it who could not read that one.
+    let mut new = file.clone().into_os_string();
+    new.push(".timebox");
+    let replace = || {
+        std::fs::write(&new, "")?;
+        if let Ok(was) = std::fs::metadata(file) {
+            std::fs::set_permissions(&new, was.permissions())?;
+        }
+        std::fs::write(&new, text + "\n")?;
+        std::fs::rename(&new, file)
+    };
+    replace().map_err(|e| format!("Claude's settings could not be changed: {e}"))
 }
 
 fn program() -> Answer<String> {
@@ -103,34 +135,33 @@ fn program() -> Answer<String> {
     Ok(exe.into())
 }
 
+/// Whether one of Claude's apps uses TimeBox, or nothing when it is not on this computer.
+fn on(app: App) -> Option<bool> {
+    let has = |f: &PathBuf| {
+        read(f).is_ok_and(|all| all.get("mcpServers").and_then(|m| m.get(NAME)).is_some())
+    };
+    let files = files(app);
+    (!files.is_empty()).then(|| files.iter().all(has))
+}
+
 #[derive(Serialize)]
 pub struct Claude {
-    /// Claude Desktop is on this computer.
-    desktop: bool,
-    on: bool,
-    /// Adds TimeBox to Claude Code.
-    command: String,
+    desktop: Option<bool>,
+    code: Option<bool>,
 }
 
 #[tauri::command]
 pub fn claude() -> Claude {
-    let folders = folders();
-    let has = |f: &PathBuf| {
-        read(f).is_ok_and(|all| all.get("mcpServers").and_then(|m| m.get(NAME)).is_some())
-    };
     Claude {
-        desktop: !folders.is_empty(),
-        on: !folders.is_empty() && folders.iter().all(has),
-        command: program()
-            .map(|p| format!("claude mcp add --scope user {NAME} -- \"{p}\" {FLAG}"))
-            .unwrap_or_default(),
+        desktop: on(App::Desktop),
+        code: on(App::Code),
     }
 }
 
 #[tauri::command]
-pub fn set_claude(on: bool) -> Answer<()> {
+pub fn set_claude(place: App, on: bool) -> Answer<()> {
     let program = if on { Some(program()?) } else { None };
-    folders()
+    files(place)
         .iter()
         .try_for_each(|f| change(f, program.as_deref()))
 }
@@ -143,21 +174,30 @@ mod tests {
     fn claudes_other_settings_are_kept() {
         let dir = std::env::temp_dir().join(format!("timebox-claude-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        change(&dir, Some("/a b/TimeBox")).unwrap();
-        assert_eq!(read(&dir).unwrap()["mcpServers"][NAME]["args"][0], FLAG);
+        let file = dir.join(FILE);
+        change(&file, Some("/a b/TimeBox")).unwrap();
+        assert_eq!(read(&file).unwrap()["mcpServers"][NAME]["args"][0], FLAG);
         let theirs = r#"{"z":1,"mcpServers":{"other":{"command":"x"}},"a":[2]}"#;
-        std::fs::write(dir.join(FILE), theirs).unwrap();
-        change(&dir, Some("/a b/TimeBox")).unwrap();
+        std::fs::write(&file, theirs).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+            change(&file, None).unwrap();
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        change(&file, Some("/a b/TimeBox")).unwrap();
         assert_eq!(
-            read(&dir).unwrap()["mcpServers"][NAME]["command"],
+            read(&file).unwrap()["mcpServers"][NAME]["command"],
             "/a b/TimeBox"
         );
-        change(&dir, None).unwrap();
+        change(&file, None).unwrap();
         let was: Map<String, Value> = serde_json::from_str(theirs).unwrap();
-        assert_eq!(read(&dir).unwrap(), was);
-        std::fs::write(dir.join(FILE), "{ oops").unwrap();
-        assert!(change(&dir, None).is_err());
-        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), "{ oops");
+        assert_eq!(read(&file).unwrap(), was);
+        std::fs::write(&file, "{ oops").unwrap();
+        assert!(change(&file, None).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ oops");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

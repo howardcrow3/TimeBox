@@ -23,24 +23,27 @@
   let deskError = $state('');
   let claude = $state<Claude>();
   let claudeSays = $state('');
-  let copied = $state(false);
   void api.claude().then((c) => (claude = c), () => {});
 
-  async function setClaude(on: boolean) {
+  const apps = [['desktop', 'Claude Desktop'], ['code', 'Claude Code']] as const;
+  async function setClaude(app: 'desktop' | 'code', name: string, on: boolean) {
     try {
-      await api.setClaude(on);
-      claudeSays = `Restart Claude to ${on ? 'use TimeBox there' : 'finish this'}.`;
+      await api.setClaude(app, on);
+      const how = app === 'code' ? 'Start a new session in Claude Code' : 'Quit Claude Desktop and open it again';
+      claudeSays = `${how} to ${on ? 'use TimeBox there' : 'finish this'}.`;
     } catch (e) {
       claudeSays = String(e);
     }
     claude = await api.claude();
   }
-  async function copy() {
-    await navigator.clipboard.writeText(claude!.command);
-    copied = true;
-    setTimeout(() => (copied = false), 2000);
-  }
   void api.desk().then((d) => (desk = d), () => {});
+
+  let problems = $state<{ on: boolean }>();
+  void api.problems().then((p) => (problems = p), () => {});
+  async function setProblems(on: boolean) {
+    await api.setProblems(on).catch(() => {});
+    problems = await api.problems();
+  }
 
   async function set(work: Promise<void>) {
     deskError = '';
@@ -209,6 +212,13 @@
       </section>
       {#if sync}<Sync {sync} locked={!!trial?.ended} {now} reload={() => change(async () => {})} />{/if}
       {#if trial && trial.daysLeft > 3}{@render standing(trial)}{/if}
+      {#if problems}
+        <section class="panel">
+          <h2>When something fails</h2>
+          <label class="svc"><input type="checkbox" checked={problems.on} onchange={(e) => setProblems(e.currentTarget.checked)} /><span><b>Tell Turtlebox</b>TimeBox sends a short code that says what failed and why, with its version and the kind of device. It never sends your tasks, your email or who you are.</span></label>
+          {#if desk}<div class="acts"><button class="btn" onclick={() => api.showLog()}>Show the log</button><span>The full story stays in a file here.</span></div>{/if}
+        </section>
+      {/if}
       </div>
       <div>
       {#if desk}
@@ -216,13 +226,14 @@
         <h2>AI services</h2>
         {#if ai}{@render model(ai, 'sparkle', 40, 'On this computer', 'Finds things to do in new email and drafts replies. Your email is never sent anywhere for this.', accounts.length ? 'It looks through the last week of your inbox, then through each new email.' : 'Connect a mailbox and it will look for things to do there.', api.aiTurnOn, api.aiStop, api.aiTurnOff)}{/if}
         {#if voice}{@render model(voice, 'microphone', 140, 'Voice', 'Speak a task, a note or a reply and it is written down. What you say stays on this computer.', 'Press the microphone where you type. You can change the words before you save or send them.', api.voiceTurnOn, api.voiceStop, api.voiceTurnOff)}{/if}
-        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude on this computer</b>Chats add tasks here and read what you answer</div>{#if claude?.on}<span class="chip ok">On</span>{/if}</div>
+        <div class="svc"><Medallion icon="robot" hue={24} big /><div><b>Claude on this computer</b>Chats add tasks here and read what you answer</div>{#if claude?.desktop || claude?.code}<span class="chip ok">On</span>{/if}</div>
         {#if claude}
           <p class="fine">This works in Claude Desktop and Claude Code on this computer. Claude can see your tasks and your notes, but not the text of your emails. It reads your answers when you ask it to, or on a schedule you give it.</p>
           <div class="acts">
-            {#if claude.desktop}<button class="btn" onclick={() => setClaude(!claude!.on)}>{claude.on ? 'Turn off in Claude Desktop' : 'Turn on in Claude Desktop'}</button>
-            {:else}<span>Claude Desktop is not on this computer.</span>{/if}
-            {#if claude.command}<button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied. Paste it in a terminal' : 'Copy the command for Claude Code'}</button>{/if}
+            {#each apps as [app, name] (app)}
+              {#if claude[app] != null}<button class="btn" onclick={() => setClaude(app, name, !claude![app])}>{claude[app] ? 'Turn off' : 'Turn on'} in {name}</button>{/if}
+            {/each}
+            {#if claude.desktop == null && claude.code == null}<span>Claude is not on this computer. Open it once after you install it, then come back here.</span>{/if}
           </div>
           {#if claudeSays}<p class="fine" role="status">{claudeSays}</p>{/if}
         {/if}

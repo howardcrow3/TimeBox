@@ -37,6 +37,9 @@ async function reachesBottom(when) {
 try {
   await field();
   await new Promise((r) => setTimeout(r, 1500));
+  await shot('notice');
+  await call('POST', `${at}/element/${(await find('label == "OK" AND type == "XCUIElementTypeButton"')).id}/click`, {});
+  await new Promise((r) => setTimeout(r, 500));
   const before = await reachesBottom('start');
   await call('POST', `${at}/element/${(await field()).id}/click`, {});
   let keys = await keyboard();
