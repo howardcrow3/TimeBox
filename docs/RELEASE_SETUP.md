@@ -9,7 +9,7 @@ Never paste a secret into a chat, an issue or a file in this repository. It is p
 | 1. Signing values | Updates that install, and no "unknown developer" block on Mac | **Done** |
 | 2. Check them | Proof, before anything is released | **Done.** All four checks passed on Dec 28 |
 | 3. First release | The first signed TimeBox | **Done.** 0.1.1 came out on Dec 28. The same steps release every later version |
-| 4. Google | Sending mail, then sign-in for people other than you | Client ID and secret are in place |
+| 4. Google | Gmail sign-in without a warning, for everyone | Branding is approved. The Gmail access still has to be sent for review |
 | 5. iPhone | TimeBox on your phone through TestFlight | Can start now. The build for it is not written yet |
 | 6. Downloads at dl.turtlebox.studio | The same download address as the other apps | **Done** |
 | 7. Sync service | The same tasks on every device | Being designed |
@@ -111,23 +111,15 @@ A release still goes out if the Apple or Azure values are missing, with a warnin
 
 The client ID and secret are already here. What is left happens in TimeBox's project in the [Google Cloud console](https://console.cloud.google.com/auth/overview).
 
-**Now**
+The app is published and its branding is approved. What is left is Google's review of the Gmail access:
 
-1. **Data Access**, Add or remove scopes: add `https://www.googleapis.com/auth/gmail.send` beside `gmail.readonly`. TimeBox needs it to send the replies you approve.
-2. **Audience**: check that every Gmail address you want to connect is listed under test users.
+1. **Data Access**, Add or remove scopes: add `openid`, `userinfo.email`, `userinfo.profile`, `gmail.readonly` and `gmail.send`. They are everything TimeBox asks for.
+2. Record a short video in English that shows the sign-in, the consent screen and what TimeBox does with mail. Use the **Sign in with Google** button under **Mail**. The one under **Your devices** is for sync and gives no access to mail. Use 0.1.4 or newer.
+3. Send both, with a written reason for each Gmail permission, from the [Verification Center](https://console.cloud.google.com/auth/verification).
 
-While the project is in **Testing**, Google allows 100 test users and ends each sign-in after 7 days, so you will have to connect Gmail again every week.
+The home page Google reads is [timeboxai.co](https://timeboxai.co/), and the privacy notice is [timeboxai.co/app-privacy.html](https://timeboxai.co/app-privacy.html).
 
-**Before other people use it**
-
-Under **Audience**, press **Publish app** and send the project for verification. Google lists 2 to 3 business days for the branding check and about 6 weeks for Gmail reading, without guaranteeing either. Until it is approved, people see an "unverified app" warning, and only 100 new users can ever get past it for the life of the project.
-
-Google asks for:
-
-- A public home page for TimeBox on `turtlebox.studio`, and a privacy policy on the same domain. **Neither page exists yet.** Claude can write both.
-- `turtlebox.studio` confirmed as yours in Google Search Console.
-- An unlisted YouTube video in English that shows the sign-in, the consent screen and what TimeBox does with mail.
-- A written reason for each Gmail permission.
+Google estimates about 6 weeks, without guaranteeing it. Until it approves, people see an "unverified app" warning, and only 100 new users can ever get past it for the life of the project.
 
 **The yearly security assessment.** Google requires a paid outside review (called CASA) of apps that store or send Gmail reading data through a server. TimeBox keeps mail on the computer, so as Google's rule is worded it should not apply. Google does not say outright that such apps are exempt, so ask during verification. A sync service that carried mail text would bring the review in, which is a good reason to keep mail out of it (part 7).
 
