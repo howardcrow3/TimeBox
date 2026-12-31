@@ -82,7 +82,12 @@ export function computer(port, more = {}) {
   }
   function end() {
     driver.kill();
-    fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      // WebKit can still be writing its cache there. It is in the folder for temporary files.
+      console.log('left behind:', e.message);
+    }
   }
   return { env, launch, quit, call: (method, url, b) => call(method, `${at}${url}`, b), run, click, type, set, sees, shot, add, end };
 }
