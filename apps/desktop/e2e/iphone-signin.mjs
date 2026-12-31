@@ -13,6 +13,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const tap = async (value) => call('POST', `${at}/element/${(await find(value)).id}/click`, {});
 
 try {
+  // It moves everything down when it comes, so it goes first.
+  await tap('label == "OK" AND type == "XCUIElementTypeButton"');
+  await wait(500);
   await tap('label == "Lists and connections"');
   await wait(1000);
   await tap('label == "Connections" AND type == "XCUIElementTypeButton"');
