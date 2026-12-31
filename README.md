@@ -26,7 +26,7 @@ Run it from `apps/desktop`: `npm ci`, then `npm run tauri dev`. Checks: `cargo t
 
 Installed copies look for a newer release when they open and every hour, show a banner, and install it when "Install and restart" is pressed (`apps/desktop/src-tauri/src/updates.rs`).
 
-To release: raise `version` in `Cargo.toml` (nothing else holds it), add a section for it to `CHANGELOG.md`, push, then run the **Release** workflow by hand. It tests, builds, signs and publishes a GitHub release. The release's `stable.json` is what installed copies read. The **Update test** workflow checks, with a throwaway key, that a copy on Windows and on a Mac really updates itself.
+To release: raise `version` in `Cargo.toml` (nothing else holds it), add a section for it to `CHANGELOG.md`, push, then run the **Release** workflow by hand. It tests, builds, signs and publishes a GitHub release. The release's `stable.json` is what installed copies read. The **Update test** workflow checks, with a throwaway key, that a copy on Windows and on a Mac really updates itself. Gather small fixes under the next version and release them together: the last number is the smallest step that Apple allows. The middle number is for big changes. A TestFlight build that only has fixes keeps its version and gets a new build number by itself.
 
 Repository secrets it uses, with the same values as CeeVee's ([docs/RELEASE_SETUP.md](docs/RELEASE_SETUP.md) says how to make each):
 
