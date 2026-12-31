@@ -28,7 +28,7 @@ Installed copies look for a newer release when they open and every hour, show a 
 
 To release: raise `version` in `Cargo.toml` (nothing else holds it), add a section for it to `CHANGELOG.md`, push, then run the **Release** workflow by hand. It tests, builds, signs and publishes a GitHub release. The release's `stable.json` is what installed copies read. The **Update test** workflow checks, with a throwaway key, that a copy on Windows and on a Mac really updates itself.
 
-Repository secrets it uses, with the same values as CeeVee's (`docs/RELEASE_SETUP.md` in the ceevee repository says how to make each):
+Repository secrets it uses, with the same values as CeeVee's ([docs/RELEASE_SETUP.md](docs/RELEASE_SETUP.md) says how to make each):
 
 - `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: required. The key signs update files, and its public half is in `tauri.conf.json`. A copy accepts nothing signed with another key, so never replace it.
 - `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET`, and the variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`: optional. Without them the Windows installer is unsigned and Windows warns about it.
