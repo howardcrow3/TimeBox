@@ -322,8 +322,11 @@ where
     drop(listener);
     let outcome = finish(code, p.verifier, redirect).await;
     if let Some(sock) = sock.as_mut() {
-        let page = if outcome.is_ok() { done } else { ERROR_PAGE };
-        let _ = sock.write_all(http_ok(page).as_bytes()).await;
+        let page = match &outcome {
+            Ok(_) => done.to_string(),
+            Err(e) => error_page(&e.to_string()),
+        };
+        let _ = sock.write_all(http_ok(&page).as_bytes()).await;
         let _ = sock.shutdown().await;
     }
     outcome
@@ -334,6 +337,15 @@ pub const SIGNED_IN_PAGE: &str = include_str!("pages/signed_in.html");
 const DONE_PAGE: &str = include_str!("pages/oauth_done.html");
 const DENIED_PAGE: &str = include_str!("pages/oauth_denied.html");
 const ERROR_PAGE: &str = include_str!("pages/oauth_error.html");
+
+/// Says in the browser what TimeBox says in its own window.
+fn error_page(why: &str) -> String {
+    let why = why
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    ERROR_PAGE.replace("{why}", &why)
+}
 
 fn http_ok(body: &str) -> String {
     format!(
@@ -373,11 +385,11 @@ async fn wait_for_code(
         }
         if let Some(e) = query_param(query, "error") {
             let page = if e == "access_denied" {
-                DENIED_PAGE
+                DENIED_PAGE.to_string()
             } else {
-                ERROR_PAGE
+                error_page(&format!("The sign-in page answered: {e}"))
             };
-            let _ = sock.write_all(reply("200 OK", page).as_bytes()).await;
+            let _ = sock.write_all(reply("200 OK", &page).as_bytes()).await;
             return Err(err(if e == "access_denied" {
                 "you chose not to allow access".to_string()
             } else {

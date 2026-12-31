@@ -344,12 +344,12 @@ async fn an_app_that_cannot_save_the_sign_in_does_not_say_connected() {
             },
             &Notify::new(),
             WAIT,
-            |_| async { Err::<(), _>("no keychain".to_string()) },
+            |_| async { Err::<(), _>("no <keychain>".to_string()) },
         )
         .await
         .unwrap_err();
-    assert_eq!(e.to_string(), "no keychain");
-    assert!(told.await.unwrap().contains("did not finish"));
+    assert_eq!(e.to_string(), "no <keychain>");
+    assert!(told.await.unwrap().contains("no &lt;keychain&gt;"));
 }
 
 #[tokio::test]

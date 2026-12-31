@@ -186,6 +186,7 @@
           <p class="fine">TimeBox asks only to read your mail. It asks again before the first time it sends a reply for you, and it never changes or deletes an email. You can remove access at any time in your Google account.</p>
           {#if !accounts.length}
             <p class="fine"><b>Google will say it has not verified TimeBox yet.</b> It is safe to continue. On that screen, click “Advanced”, then “Go to TimeBox (unsafe)”.</p>
+            <p class="fine"><b>Tick every box Google shows.</b> Without the one for your Gmail messages, TimeBox can't connect.</p>
           {/if}
           <div class="acts">
             {#if waiting}

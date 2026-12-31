@@ -2,6 +2,11 @@
 
 The Release workflow puts the section of the version it releases on the release's page.
 
+## 0.1.6
+
+- When signing in does not finish, the page in the browser says why.
+- Before you connect Gmail, TimeBox tells you to tick the box on Google's page that lets it read your email. Without it, Gmail can't be connected.
+
 ## 0.1.5
 
 - Sync without typing a code: sign in with Google or Apple on each device. A device that already syncs shows who wants to join, with a number that both devices show, and an Allow button. Codes still work.
